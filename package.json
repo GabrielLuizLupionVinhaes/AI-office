@@ -2,10 +2,10 @@
   "name": "escritorio-ia",
   "private": true,
   "type": "module",
-  "workspaces": ["packages/*", "vendor/pixel-agents/server", "vendor/pixel-agents/webview-ui"],
+  "workspaces": ["packages/*", "app", "vendor/pixel-agents/server", "vendor/pixel-agents/webview-ui"],
   "scripts": {
     "test": "vitest run",
-    "typecheck": "tsc -p packages/protocol && tsc -p packages/service && tsc -p packages/connection"
+    "typecheck": "tsc -p packages/protocol && tsc -p packages/service && tsc -p packages/connection && tsc -p app"
   },
   "devDependencies": {
     "typescript": "5.9.3",

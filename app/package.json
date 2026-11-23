@@ -1,0 +1,17 @@
+{
+  "name": "@escritorio-ia/app",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "dist/main.cjs",
+  "dependencies": {
+    "@escritorio-ia/connection": "*",
+    "@escritorio-ia/protocol": "*"
+  },
+  "devDependencies": {
+    "@types/ws": "8.18.2",
+    "electron": "45.4.1",
+    "electron-builder": "26.18.0",
+    "ws": "8.23.0"
+  }
+}
