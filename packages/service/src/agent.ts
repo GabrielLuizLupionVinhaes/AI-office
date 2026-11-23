@@ -118,8 +118,10 @@ export class Agent {
     const result = this.broker.respond(requestId, decision);
     if (!result.ok) return result;
     if (result.followUpMode) {
-      // O modo fica gravado mesmo se a query viva falhar (a queda aparece no pump); o próximo processo já sobe com ele.
-      this.setMode(result.followUpMode).catch(() => undefined);
+      // O CLI troca o modo pelo `setMode` que foi junto da aprovação; aqui só o registro (o próximo processo já
+      // sobe com ele) e o aviso.
+      this.record.permissionMode = result.followUpMode;
+      this.recordSettings();
     }
     return { ok: true };
   }
@@ -220,9 +222,14 @@ export class Agent {
     try {
       await live;
     } finally {
-      this.log.append({ type: 'settings', model: this.record.model, permissionMode: this.record.permissionMode });
-      this.onChange(this);
+      this.recordSettings();
     }
+  }
+
+  /** O evento `settings` com a configuração do registro, que é gravado (onChange). */
+  private recordSettings(): void {
+    this.log.append({ type: 'settings', model: this.record.model, permissionMode: this.record.permissionMode });
+    this.onChange(this);
   }
 
   /**

@@ -76,11 +76,14 @@ describe('RequestBroker', () => {
     expect(events.at(-1)).toEqual({ type: 'request_resolved', requestId: 'q', outcome: 'answered' });
   });
 
-  it('approve_plan allows and reports the follow-up mode', async () => {
+  it('approve_plan allows with the follow-up mode as a session setMode update', async () => {
     const { broker, ctrl } = setup();
     const p = broker.ask('ExitPlanMode', { plan: 'x' }, { signal: ctrl.signal, requestId: 'p' });
     expect(broker.respond('p', { kind: 'approve_plan', mode: 'acceptEdits' })).toEqual({ ok: true, followUpMode: 'acceptEdits' });
-    expect(await p).toEqual({ behavior: 'allow', updatedInput: { plan: 'x' } });
+    expect(await p).toEqual({
+      behavior: 'allow', updatedInput: { plan: 'x' },
+      updatedPermissions: [{ type: 'setMode', mode: 'acceptEdits', destination: 'session' }],
+    });
   });
 
   it('reject_plan denies and plan decisions are invalid for permissions', async () => {

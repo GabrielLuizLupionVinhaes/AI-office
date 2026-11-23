@@ -87,7 +87,11 @@ export class RequestBroker {
         return { ok: true, followUpMode: null };
       case 'approve_plan':
         if (request.kind !== 'plan') return { ok: false, error: 'invalid_decision' };
-        entry.settle({ behavior: 'allow', updatedInput: input }, 'allowed');
+        // O modo seguinte vai junto da aprovação: o CLI o aplica ao sair do plano, sem corrida com outra chamada.
+        entry.settle({
+          behavior: 'allow', updatedInput: input,
+          updatedPermissions: [{ type: 'setMode', mode: decision.mode, destination: 'session' }],
+        }, 'allowed');
         return { ok: true, followUpMode: decision.mode };
       case 'reject_plan':
         if (request.kind !== 'plan') return { ok: false, error: 'invalid_decision' };

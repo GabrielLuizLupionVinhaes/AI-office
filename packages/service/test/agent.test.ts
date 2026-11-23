@@ -228,21 +228,29 @@ describe('Agent', () => {
     expect(agent.respond('r1', { kind: 'allow', scope: 'once' })).toEqual({ ok: false, error: 'not_found' });
   });
 
-  it('approving a plan switches to the chosen follow-up mode', async () => {
-    const { fake, agent, events } = setup({ record: { permissionMode: 'plan' } });
+  it('approving a plan sends the follow-up mode with the permission result', async () => {
+    const { fake, agent, events, saved } = setup({ record: { permissionMode: 'plan' } });
+    let decision: unknown;
     fake.onTurn(async (turn) => {
-      await turn.ask('ExitPlanMode', { plan: '1. fazer' }, { requestId: 'p1' });
+      decision = await turn.ask('ExitPlanMode', { plan: '1. fazer' }, { requestId: 'p1' });
       turn.emit(sdkResult('success', 'feito'));
     });
 
     agent.send('planeje');
     await until(stateIs(agent, 'waiting'), 'pedido de plano');
     expect(agent.respond('p1', { kind: 'approve_plan', mode: 'acceptEdits' })).toEqual({ ok: true });
-    await until(() => events().some((e) => e.type === 'settings') && agent.summary.state === 'idle', 'novo modo');
-
-    expect(fake.queries[0]!.calls.setPermissionMode).toEqual(['acceptEdits']);
+    // Registro, aviso e gravação na hora; a troca no CLI vai junto da resposta ao pedido.
     expect(agent.record.permissionMode).toBe('acceptEdits');
-    expect(events()).toContainEqual({ type: 'settings', model: 'haiku', permissionMode: 'acceptEdits' });
+    expect(events().at(-1)).toEqual({ type: 'settings', model: 'haiku', permissionMode: 'acceptEdits' });
+    expect(saved.at(-1)).toMatchObject({ permissionMode: 'acceptEdits' });
+    await until(stateIs(agent, 'idle'), 'fim do turno');
+
+    expect(decision).toEqual({
+      behavior: 'allow', updatedInput: { plan: '1. fazer' },
+      updatedPermissions: [{ type: 'setMode', mode: 'acceptEdits', destination: 'session' }],
+    });
+    expect(fake.queries[0]!.calls.setPermissionMode).toEqual([]); // nenhum setPermissionMode separado
+    expect(events().filter((e) => e.type === 'settings')).toHaveLength(1);
   });
 
   it('setModel and setMode reach the live query and emit settings', async () => {
