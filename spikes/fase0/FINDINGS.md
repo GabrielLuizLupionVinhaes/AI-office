@@ -109,3 +109,22 @@
   originais idênticos) e 44 entradas na pasta de histórico antes e depois.
 - Para o produto: conversas "continuadas" no app **devem** persistir (sem `persistSession: false`); a cópia sem
   persistência serve para perguntas rápidas sobre uma conversa sem criar histórico novo.
+
+## Task 6 — mini-serviço, túnel, streaming, desconectar e retomar
+
+- **Túnel:** `ssh.exe -N -L 127.0.0.1:<local>:127.0.0.1:<remota> -o ExitOnForwardFailure=yes` com o mesmo auxiliar de
+  senha funciona (segunda conexão autenticada por senha, separada da que leu o `server.json`).
+- **Serviço:** escuta só em `127.0.0.1:<porta aleatória>` (conferido com `ss -ltnH`), `server.json` com modo `600`,
+  token de 256 bits comparado com `timingSafeEqual`. Sobrevive ao fim da sessão SSH que o iniciou (`setsid nohup`).
+- **Armadilha no início em segundo plano:** `cd X && cmd >> log 2>&1 < /dev/null &` **trava a sessão SSH** — o bash
+  põe a lista `cd && cmd` inteira num subshell em segundo plano, e esse subshell segura a saída do canal. Usar
+  `cd X && (setsid nohup cmd >> log 2>&1 < /dev/null &)` ou `setsid -f`. O instalador da Fase 1 precisa disso.
+- **Ponta a ponta** (prompt "Leia o hello.txt…", com uma chamada de Read no meio): primeiro evento
+  (`session_state_changed: running`) ~0,3 s após o envio; primeiro delta de texto 1,75 s; resposta completa 1,9 s;
+  32 eventos, sem buracos. O túnel não acrescenta atraso perceptível.
+- **Volume de eventos:** resposta curta ≈ 32 eventos (a maioria `stream_event`); contar até ~600 ≈ 200 eventos.
+  → No produto, guardar todos os deltas para sempre pesa; compactar o log do turno depois do `result`
+  (manter mensagens finais, descartar deltas) é uma melhoria natural.
+- **Desconectar e retomar:** cliente saiu no `seq` 91 (no meio da contagem); o servidor registrou
+  `client disconnected` às 02:35:37.662 e `result success` às 02:35:39.687, sem cliente conectado; reconectando com
+  `lastSeq = 91`, chegaram os eventos 92→204 contíguos até o `result` → `REPLAY_OK`.
