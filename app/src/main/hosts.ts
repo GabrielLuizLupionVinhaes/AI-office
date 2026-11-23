@@ -63,6 +63,7 @@ export class HostManager {
   private closed = false;
   private autoConnecting: Promise<void> | null = null;
   private readonly listeners = new Set<(hosts: HostView[]) => void>();
+  private readonly clientListeners = new Set<(alias: string, client: ServiceClient) => void>();
   private readonly unsubscribers: Array<() => void> = [];
 
   constructor(deps: HostManagerDeps) {
@@ -142,12 +143,24 @@ export class HostManager {
     };
   }
 
+  /**
+   * Cada cliente novo de um servidor (conexão e reconexão), logo depois de a ponte assiná-lo e antes do
+   * `connect()` dele: quem assinar aqui vê o welcome e os eventos reenviados (o chat segue as reconexões).
+   */
+  onClient(fn: (alias: string, client: ServiceClient) => void): () => void {
+    this.clientListeners.add(fn);
+    return () => {
+      this.clientListeners.delete(fn);
+    };
+  }
+
   /** Desconecta todos e espera cada um: nenhum ssh.exe de túnel sobrevive ao app. */
   async shutdown(): Promise<void> {
     this.closed = true;
     await Promise.allSettled([...this.connections.values()].map((connection) => connection.disconnect()));
     for (const unsubscribe of this.unsubscribers.splice(0)) unsubscribe();
     this.listeners.clear();
+    this.clientListeners.clear();
   }
 
   private requireOpen(): void {
@@ -167,10 +180,23 @@ export class HostManager {
     connection = this.makeConnection(alias);
     this.connections.set(alias, connection);
     this.unsubscribers.push(
-      connection.onClient((client) => this.bridge.attachHost(alias, client)),
+      connection.onClient((client) => {
+        this.bridge.attachHost(alias, client);
+        this.emitClient(alias, client);
+      }),
       connection.onStatus((status) => this.onStatus(alias, status)),
     );
     return connection;
+  }
+
+  private emitClient(alias: string, client: ServiceClient): void {
+    for (const fn of [...this.clientListeners]) {
+      try {
+        fn(alias, client);
+      } catch {
+        /* um ouvinte com defeito não impede a conexão nem os outros */
+      }
+    }
   }
 
   private onStatus(alias: string, status: HostStatus): void {

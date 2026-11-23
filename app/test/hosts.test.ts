@@ -341,4 +341,28 @@ describe('HostManager', () => {
     connections.get('vps-a')!.setState('connected');
     expect(good).toEqual([3]);
   });
+
+  it('onClient reports each new client after the bridge attached it', async () => {
+    const manager = make();
+    const seen: Array<[string, unknown, number]> = [];
+    manager.onClient(() => { throw new Error('listener bug'); });
+    const off = manager.onClient((alias, client) => seen.push([alias, client, attached.length]));
+    await manager.connect('vps-a');
+    await manager.connect('vps-b');
+    const a1 = connections.get('vps-a')!.newClient();
+    const b1 = connections.get('vps-b')!.newClient();
+    const a2 = connections.get('vps-a')!.newClient(); // reconnection
+    // Each one after the bridge (attached.length already counts it), in order, despite the throwing listener.
+    expect(seen).toEqual([['vps-a', a1, 1], ['vps-b', b1, 2], ['vps-a', a2, 3]]);
+    off();
+    connections.get('vps-b')!.newClient();
+    expect(seen).toHaveLength(3);
+    expect(attached).toHaveLength(4);
+
+    const late: string[] = [];
+    manager.onClient((alias) => late.push(alias));
+    await manager.shutdown();
+    connections.get('vps-a')!.newClient();
+    expect(late).toEqual([]); // shutdown drops the listeners
+  });
 });

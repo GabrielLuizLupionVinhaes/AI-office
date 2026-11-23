@@ -1,0 +1,335 @@
+// O processo principal do app (bundle CJS em dist/main.cjs). Só a ligação com o Electron fica aqui: a ordem de
+// subida está em boot.ts, a API da página em ipc.ts, os avisos em notifications.ts e as regras de navegação em
+// navigation.ts, todos testados sem Electron.
+import * as os from 'node:os';
+import * as path from 'node:path';
+
+import {
+  app, BrowserWindow, dialog, ipcMain, Notification, safeStorage, session, shell,
+  type IpcMainEvent, type IpcMainInvokeEvent,
+} from 'electron';
+import type { Cipher } from '@escritorio-ia/connection';
+import { listDirectories } from '../../../vendor/pixel-agents/server/src/directories.js';
+import { IPC, type IpcResult } from '../shared/channels.js';
+import { boot, type BootParts, type Booted } from './boot.js';
+import { createIpc, type Ipc } from './ipc.js';
+import { isAllowedNavigation, originOf, routeNavigation, routeWindowOpen } from './navigation.js';
+import { createNotifier, type NotificationText } from './notifications.js';
+import { resolveAppPaths } from './paths.js';
+
+const WINDOW_TITLE = 'Escritório de IAs';
+const APP_USER_MODEL_ID = 'br.escritorio-ia.app';
+/** Verificação sem janela na tela: sobe tudo, carrega o escritório escondido, confere e sai. Não conecta a nada. */
+const SMOKE = process.argv.includes('--smoke') || process.env.ESCRITORIO_SMOKE === '1';
+const SMOKE_SETTLE_MS = 2_000;
+const SMOKE_TIMEOUT_MS = 60_000;
+const SMOKE_EXIT_GRACE_MS = 20_000;
+/** Avisos guardados para o clique funcionar (um `Notification` coletado perde o evento). */
+const MAX_LIVE_NOTIFICATIONS = 20;
+
+let bootPromise: Promise<Booted> | null = null;
+let ipc: Ipc | null = null;
+let win: BrowserWindow | null = null;
+let quitState: 'running' | 'stopping' | 'done' = 'running';
+let smokeExitCode = 0;
+const liveNotifications = new Set<Notification>();
+
+/** Nada de token em log: nem o da URL do escritório (64 hex) nem um `?token=` qualquer. */
+function redact(text: string): string {
+  return text.replace(/([?&]token=)[^&#\s]*/gi, '$1<oculto>').replace(/\b[0-9a-f]{64}\b/gi, '<oculto>');
+}
+
+function log(message: string, error?: unknown): void {
+  const detail = error instanceof Error ? error.message : error === undefined ? '' : String(error);
+  console.error(redact(`[escritorio] ${message}${detail ? `: ${detail}` : ''}`));
+}
+
+function smokeLine(line: string): void {
+  process.stdout.write(`${redact(line)}\n`);
+}
+
+const electronCipher: Cipher = {
+  isAvailable: () => safeStorage.isEncryptionAvailable(),
+  encrypt: (plain) => safeStorage.encryptString(plain),
+  decrypt: (data) => safeStorage.decryptString(data),
+};
+
+// ── Janela ────────────────────────────────────────────────────────────
+
+function sendToWindow(channel: string, ...args: unknown[]): void {
+  if (!win || win.isDestroyed()) return;
+  win.webContents.send(channel, ...args);
+}
+
+function focusWindow(): void {
+  if (SMOKE || !win || win.isDestroyed()) return; // a verificação nunca mostra janela
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+}
+
+function openExternal(url: string): void {
+  shell.openExternal(url).catch((error: unknown) => log('falha ao abrir o link no navegador', error));
+}
+
+function createWindow(officeOrigin: string): BrowserWindow {
+  const window = new BrowserWindow({
+    title: WINDOW_TITLE,
+    width: 1400,
+    height: 900,
+    show: false,
+    autoHideMenuBar: true,
+    backgroundColor: '#1e1e2e',
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.cjs'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      webviewTag: false,
+    },
+  });
+  // O <title> do webview é "Pixel Agents": a janela mantém o nome do app.
+  window.on('page-title-updated', (event) => event.preventDefault());
+  window.webContents.on('will-navigate', (event) => {
+    if (!routeNavigation(event.url, officeOrigin, openExternal)) event.preventDefault();
+  });
+  window.webContents.setWindowOpenHandler(({ url }) => routeWindowOpen(url, officeOrigin, openExternal));
+  if (!SMOKE) window.once('ready-to-show', () => window.show());
+  window.on('closed', () => {
+    if (win === window) win = null;
+  });
+  return window;
+}
+
+function showNotification(note: NotificationText, onClick: () => void): void {
+  if (!Notification.isSupported()) return;
+  const notification = new Notification({ title: note.title, body: note.body });
+  liveNotifications.add(notification);
+  if (liveNotifications.size > MAX_LIVE_NOTIFICATIONS) {
+    const oldest = liveNotifications.values().next().value;
+    if (oldest) liveNotifications.delete(oldest);
+  }
+  notification.on('click', () => {
+    liveNotifications.delete(notification);
+    onClick();
+  });
+  notification.show();
+}
+
+/** Só a página do escritório, na janela do app, fala com o processo principal. */
+function registerIpc(api: Ipc, officeOrigin: string): void {
+  const fromOffice = (event: IpcMainEvent | IpcMainInvokeEvent): boolean => {
+    const url = event.senderFrame?.url;
+    return !!win && event.sender === win.webContents && typeof url === 'string'
+      && isAllowedNavigation(url, officeOrigin);
+  };
+  const refused: IpcResult = { ok: false, error: { message: 'Origem não permitida.' } };
+  for (const channel of api.invokeChannels) {
+    ipcMain.handle(channel, (event, ...args: unknown[]) => (fromOffice(event) ? api.handle(channel, args) : refused));
+  }
+  for (const channel of api.sendChannels) {
+    ipcMain.on(channel, (event, ...args: unknown[]) => {
+      if (fromOffice(event)) api.receive(channel, args);
+    });
+  }
+}
+
+/** Passo 7 da subida: API da página, avisos e a janela com o escritório. */
+function createUi(parts: BootParts): void {
+  const officeOrigin = originOf(parts.office.url);
+  if (!officeOrigin) throw new Error('URL do escritório inválida.');
+
+  session.defaultSession.setPermissionRequestHandler((_contents, permission, callback, details) => {
+    // Só a cópia para a área de transferência, e só pelo escritório; o resto (câmera, avisos da web…) é negado.
+    callback(permission === 'clipboard-sanitized-write' && isAllowedNavigation(details.requestingUrl, officeOrigin));
+  });
+
+  const notify = createNotifier({
+    show: showNotification,
+    focusWindow,
+    openChat: (officeAgentId) => sendToWindow(IPC.openChat, officeAgentId),
+    officeIdOf: (key) => parts.bridge.officeIdOf(key),
+    focusedKey: () => ipc?.focusedKey() ?? null,
+    windowFocused: () => !!win && !win.isDestroyed() && win.isFocused(),
+  });
+  ipc = createIpc({
+    hosts: parts.hosts,
+    rooms: parts.rooms,
+    bridge: parts.bridge,
+    broadcast: (message) => parts.office.store.broadcast(message),
+    directories: () => listDirectories([], parts.rooms.toDirectories()),
+    send: sendToWindow,
+    onAgentEvent: notify,
+    log,
+  });
+  registerIpc(ipc, officeOrigin);
+
+  win = createWindow(officeOrigin);
+  if (SMOKE) watchSmoke(win, officeOrigin);
+  win.loadURL(parts.office.url).catch((error: unknown) => log('falha ao carregar o escritório', error));
+}
+
+// ── Verificação (--smoke) ─────────────────────────────────────────────
+
+/** Confere, na página, que `window.escritorio` existe com a forma certa, que fala com o main e que não há Node. */
+const PROBE = `(async () => {
+  const problems = [];
+  if (typeof require !== 'undefined' || typeof process !== 'undefined') problems.push('Node exposto na página');
+  const api = window.escritorio;
+  if (!api) return { problems: ['window.escritorio ausente'] };
+  const shape = {
+    hosts: ['list', 'connect', 'disconnect', 'onChange'],
+    rooms: ['list', 'add', 'remove', 'listDirs'],
+    chat: ['keyOf', 'request', 'subscribe', 'onAgentSummary', 'onResync', 'setFocused'],
+  };
+  for (const [group, names] of Object.entries(shape)) {
+    for (const name of names) if (typeof (api[group] || {})[name] !== 'function') problems.push(group + '.' + name + ' ausente');
+  }
+  if (typeof api.onOpenChat !== 'function') problems.push('onOpenChat ausente');
+  const rooms = await api.rooms.list();
+  if (!Array.isArray(rooms)) problems.push('rooms.list não devolveu uma lista');
+  const hosts = await api.hosts.list();
+  if (!Array.isArray(hosts)) problems.push('hosts.list não devolveu uma lista');
+  if ((await api.chat.keyOf(987654)) !== null) problems.push('chat.keyOf de agente inexistente não é null');
+  let refused = false;
+  try { await api.chat.request({ hostAlias: 'x', agentId: 'y' }, { type: 'agent.create' }); } catch { refused = true; }
+  if (!refused) problems.push('chat.request aceitou um pedido malformado');
+  api.chat.subscribe({ hostAlias: 'x', agentId: 'y' }, () => {})();
+  api.chat.setFocused(null);
+  const root = document.getElementById('root');
+  return {
+    problems,
+    rooms: Array.isArray(rooms) ? rooms.length : null,
+    hosts: Array.isArray(hosts) ? hosts.length : null,
+    rendered: root ? root.childElementCount : 0,
+    canvas: document.querySelectorAll('canvas').length,
+  };
+})()`;
+
+interface ProbeResult { problems: string[]; rooms?: number | null; hosts?: number | null; rendered?: number; canvas?: number }
+
+function watchSmoke(window: BrowserWindow, officeOrigin: string): void {
+  const consoleErrors: string[] = [];
+  let finished = false;
+  const finish = (line: string, code: number): void => {
+    if (finished) return;
+    finished = true;
+    clearTimeout(timeout);
+    for (const message of consoleErrors) smokeLine(`SMOKE_CONSOLE_ERROR ${message}`);
+    smokeLine(line);
+    smokeExitCode = code;
+    setTimeout(() => {
+      smokeLine('SMOKE_FAIL a saída demorou demais');
+      app.exit(2);
+    }, SMOKE_EXIT_GRACE_MS).unref();
+    app.quit();
+  };
+  const timeout = setTimeout(() => finish('SMOKE_FAIL o escritório não carregou a tempo', 1), SMOKE_TIMEOUT_MS);
+
+  const contents = window.webContents;
+  contents.on('console-message', (details) => {
+    if (details.level === 'error') consoleErrors.push(`${details.message} (${details.sourceId}:${details.lineNumber})`);
+  });
+  contents.on('preload-error', (_event, _preloadPath, error) => finish(`SMOKE_FAIL preload: ${error.message}`, 1));
+  contents.on('did-fail-load', (_event, code, description, _url, isMainFrame) => {
+    if (isMainFrame) finish(`SMOKE_FAIL did-fail-load ${code} ${description}`, 1);
+  });
+  contents.on('render-process-gone', (_event, details) => finish(`SMOKE_FAIL renderer: ${details.reason}`, 1));
+  contents.once('did-finish-load', () => {
+    if (!isAllowedNavigation(contents.getURL(), officeOrigin)) {
+      finish('SMOKE_FAIL a janela não está no escritório', 1);
+      return;
+    }
+    setTimeout(() => {
+      contents.executeJavaScript(PROBE, true).then(
+        (result: ProbeResult) => {
+          smokeLine(`SMOKE_PROBE ${JSON.stringify({ ...result, title: window.getTitle(), visible: window.isVisible() })}`);
+          const problems = [...result.problems];
+          if (window.isVisible()) problems.push('a janela ficou visível');
+          if (problems.length > 0) finish(`SMOKE_FAIL ${problems.join('; ')}`, 1);
+          else finish(`SMOKE_OK ${officeOrigin}/`, 0);
+        },
+        (error: unknown) => finish(`SMOKE_FAIL probe: ${error instanceof Error ? error.message : String(error)}`, 1),
+      );
+    }, SMOKE_SETTLE_MS);
+  });
+}
+
+// ── Ciclo de vida ─────────────────────────────────────────────────────
+
+/** Sair: desconecta os servidores (nenhum ssh.exe sobrevive) e fecha o escritório. Os agentes ficam no servidor. */
+async function stop(): Promise<void> {
+  const booted = bootPromise ? await bootPromise.catch(() => null) : null;
+  ipc?.dispose();
+  ipc = null;
+  await booted?.shutdown();
+}
+
+function onBeforeQuit(event: Electron.Event): void {
+  if (quitState === 'done') return;
+  event.preventDefault();
+  if (quitState === 'stopping') return;
+  quitState = 'stopping';
+  void stop()
+    .catch((error: unknown) => log('falha ao encerrar', error))
+    .finally(() => {
+      quitState = 'done';
+      if (SMOKE) app.exit(smokeExitCode);
+      else app.quit();
+    });
+}
+
+function fail(error: unknown): void {
+  const message = error instanceof Error ? error.message : String(error);
+  if (SMOKE) {
+    smokeLine(`SMOKE_FAIL ${message}`);
+    smokeExitCode = 1;
+  } else {
+    log('o app não pôde iniciar', error);
+    dialog.showErrorBox(WINDOW_TITLE, `O app não pôde iniciar: ${message}`);
+  }
+  app.quit();
+}
+
+async function start(): Promise<void> {
+  app.setAppUserModelId(APP_USER_MODEL_ID);
+  bootPromise = boot({
+    env: process.env,
+    homedir: os.homedir(),
+    distDir: __dirname,
+    smoke: SMOKE,
+    cipher: electronCipher,
+    nodeExe: process.execPath,
+    runAsNode: true,
+    onAgentLaunched: (_key, officeAgentId) => sendToWindow(IPC.openChat, officeAgentId),
+    createUi,
+    log,
+  });
+  await bootPromise;
+}
+
+function main(): void {
+  // Com ELECTRON_RUN_AS_NODE=1 (herdado, por exemplo, de um terminal do VS Code) o Electron roda como Node e não
+  // há `app`: avisar em vez de quebrar com um TypeError.
+  if (!app) {
+    console.error('[escritorio] O Electron está rodando como Node (ELECTRON_RUN_AS_NODE). '
+      + 'Remova essa variável do ambiente e abra o app de novo.');
+    process.exit(1);
+  }
+
+  // Os dados do Chromium (cache, a chave do safeStorage…) ficam junto dos do app, e no mesmo lugar no dev e no
+  // pacote: sem isto seriam %APPDATA%\@escritorio-ia\app (dev) ou %APPDATA%\Escritorio de IAs (portátil).
+  app.setPath('userData', path.join(resolveAppPaths(process.env, os.homedir()).appData, 'electron'));
+
+  if (!app.requestSingleInstanceLock()) {
+    if (SMOKE) smokeLine('SMOKE_FAIL outra instância do app já está aberta');
+    app.quit();
+    return;
+  }
+  app.on('second-instance', () => focusWindow());
+  app.on('before-quit', onBeforeQuit);
+  app.on('window-all-closed', () => app.quit());
+  app.whenReady().then(start).catch(fail);
+}
+
+main();
