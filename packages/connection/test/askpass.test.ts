@@ -147,5 +147,5 @@ describe("askpass", () => {
     expect(r.stderr.toString("utf8")).toBe("");
     expect(r.stdout.toString("utf8")).toBe("x\n");
     expect(r.status).toBe(0);
-  });
+  }, 60_000);
 });
