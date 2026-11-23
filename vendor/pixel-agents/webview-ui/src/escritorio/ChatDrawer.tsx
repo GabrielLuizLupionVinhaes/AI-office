@@ -1,5 +1,6 @@
 // escritorio-ia: arquivo novo. A gaveta de chat (à direita, redimensionável como o TerminalDrawer) com o chat de um
-// agente remoto: cabeçalho (estado, modelo, modo, contexto, Parar), mensagens e a caixa de envio.
+// agente remoto: cabeçalho (estado, modelo, modo, esforço, contexto, Parar), mensagens e a caixa de envio. O chat
+// usa a fonte do sistema (`.chat-ui`, em chat/chatTheme.css), não a pixelada do escritório: é texto para ler.
 import type { MouseEvent as ReactMouseEvent } from 'react';
 import { Fragment, useCallback, useState } from 'react';
 
@@ -8,6 +9,7 @@ import { PixelIcon } from '../components/ui/PixelIcon.js';
 import { SIDE_PANEL_CONTENT_SHIFT_PX, TERMINAL_DRAWER_RESIZE_HANDLE_PX } from '../constants.js';
 import { useSlidePanel } from '../hooks/useSlidePanel.js';
 import type { AgentKey } from './api.js';
+import './chat/chatTheme.css';
 import { ChatHeader } from './chat/ChatHeader.js';
 import type { ChatItem } from './chat/chatReducer.js';
 import { Composer } from './chat/Composer.js';
@@ -52,7 +54,7 @@ export function ChatDrawer({
   const chat = useAgentChat(agentKey);
   const { state } = chat;
 
-  // A falha do último comando (envio, Parar, modelo, modo), só para o agente de que veio.
+  // A falha do último comando (envio, Parar, modelo, modo, esforço), só para o agente de que veio.
   const keyId = agentKey ? `${agentKey.hostAlias}/${agentKey.agentId}` : null;
   const [failure, setFailure] = useState<{ id: string | null; message: string } | null>(null);
   const error = failure && failure.id === keyId ? failure.message : null;
@@ -82,7 +84,7 @@ export function ChatDrawer({
         onTransitionEnd={onPanelTransitionEnd}
       >
         <div
-          className="relative h-full shrink-0 flex flex-col"
+          className="chat-ui relative h-full shrink-0 flex flex-col"
           style={{
             width: widthPx - 2,
             transform: shown ? 'none' : `translateX(${SIDE_PANEL_CONTENT_SHIFT_PX}px)`,
@@ -103,11 +105,13 @@ export function ChatDrawer({
             state={state.state}
             model={state.model}
             mode={state.mode}
+            effort={state.effort}
             usedTokens={state.usedTokens}
             contextModel={answeringModel(state.items, state.model)}
             hostInfo={chat.hostInfo}
             onSetModel={(model) => run(() => chat.setModel(model))}
             onSetMode={(mode) => run(() => chat.setMode(mode))}
+            onSetEffort={(effort) => run(() => chat.setEffort(effort))}
             onInterrupt={() => run(() => chat.interrupt())}
             onClose={onClose}
           />

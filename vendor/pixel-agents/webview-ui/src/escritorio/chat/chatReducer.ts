@@ -5,6 +5,7 @@ import type {
   AgentEvent,
   AgentState,
   AgentSummary,
+  EffortLevel,
   EventEnvelope,
   PendingRequest,
   PermissionModeId,
@@ -53,6 +54,8 @@ export interface ChatState {
   state: AgentState;
   model: string | null;
   mode: PermissionModeId | null;
+  /** O esforço escolhido; null é o padrão do modelo (e o de um serviço sem esforço). */
+  effort: EffortLevel | null;
   usedTokens: number | null;
   /** Ainda pode haver histórico antes de `firstSeq` (verdadeiro até a primeira página dizer que não). */
   hasMoreHistory: boolean;
@@ -72,6 +75,7 @@ export const initialChatState: ChatState = {
   state: 'idle',
   model: null,
   mode: null,
+  effort: null,
   usedTokens: null,
   hasMoreHistory: true,
 };
@@ -87,11 +91,14 @@ interface Work {
   state: AgentState;
   model: string | null;
   mode: PermissionModeId | null;
+  effort: EffortLevel | null;
   usedTokens: number | null;
 }
 
 function workFrom(s: ChatState): Work {
-  return { items: s.items.slice(), state: s.state, model: s.model, mode: s.mode, usedTokens: s.usedTokens };
+  return {
+    items: s.items.slice(), state: s.state, model: s.model, mode: s.mode, effort: s.effort, usedTokens: s.usedTokens,
+  };
 }
 
 function lastIndex(items: ChatItem[], match: (item: ChatItem) => boolean): number {
@@ -217,6 +224,7 @@ function applyEvent(w: Work, envelope: EventEnvelope, headerFloor: number): void
       if (seq > headerFloor) {
         w.model = ev.model;
         w.mode = ev.permissionMode;
+        w.effort = ev.effort ?? null;
       }
       return;
     case 'context':
@@ -287,6 +295,7 @@ function applySummary(w: Work, s: AgentSummary): void {
   w.state = s.state;
   w.model = s.model;
   w.mode = s.permissionMode;
+  w.effort = s.effort ?? null;
   for (const request of s.pending) {
     if (w.items.some((it) => it.kind === 'request' && it.request.requestId === request.requestId)) continue;
     w.items.push({ kind: 'request', seq: s.lastSeq, request, outcome: null });
@@ -295,7 +304,7 @@ function applySummary(w: Work, s: AgentSummary): void {
 
 /** Refaz itens e cabeçalho do zero, na ordem do `seq`, com o resumo no ponto em que ele foi tirado. */
 function rebuild(envelopes: EventEnvelope[], summary: AgentSummary | null): Work {
-  const w: Work = { items: [], state: initialChatState.state, model: null, mode: null, usedTokens: null };
+  const w: Work = { items: [], state: initialChatState.state, model: null, mode: null, effort: null, usedTokens: null };
   let pendingSummary = summary;
   for (const envelope of envelopes) {
     if (pendingSummary && envelope.seq > pendingSummary.lastSeq) {
@@ -327,7 +336,9 @@ function compactDeltas(envelopes: EventEnvelope[]): EventEnvelope[] {
 }
 
 function withWork(s: ChatState, w: Work): ChatState {
-  return { ...s, items: w.items, state: w.state, model: w.model, mode: w.mode, usedTokens: w.usedTokens };
+  return {
+    ...s, items: w.items, state: w.state, model: w.model, mode: w.mode, effort: w.effort, usedTokens: w.usedTokens,
+  };
 }
 
 function applyLive(s: ChatState, envelope: EventEnvelope): ChatState {

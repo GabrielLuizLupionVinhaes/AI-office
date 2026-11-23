@@ -314,6 +314,18 @@ describe('chatReducer', () => {
     expect(s.lastSeq).toBe(4);
   });
 
+  it('the effort comes from settings and the summary; an old service (no field) reads as the default', () => {
+    const fromEvent = run([live(1, { type: 'settings', model: 'opus', permissionMode: 'default', effort: 'xhigh' })]);
+    expect(fromEvent.effort).toBe('xhigh');
+    const back = run([live(2, { type: 'settings', model: 'opus', permissionMode: 'default', effort: null })], fromEvent);
+    expect(back.effort).toBeNull();
+    const old = run([live(1, { type: 'settings', model: 'opus', permissionMode: 'default' })]);
+    expect(old.effort).toBeNull();
+
+    expect(run([{ type: 'summary', summary: summary({ effort: 'low', lastSeq: 3 }) }]).effort).toBe('low');
+    expect(run([{ type: 'summary', summary: summary({ lastSeq: 3 }) }]).effort).toBeNull();
+  });
+
   it('summary fills the header and pending requests before any event', () => {
     const s = run([
       { type: 'summary', summary: summary({ state: 'waiting', model: 'claude-opus-5-5', permissionMode: 'plan', pending: [pending('r1')], lastSeq: 10 }) },

@@ -1,0 +1,111 @@
+/* escritorio-ia: arquivo novo. O chat é texto para ler: fonte do sistema (Segoe UI no Windows), tamanhos de leitura
+   e bordas finas arredondadas, no lugar da fonte pixelada e da escala de 22px do escritório. Vale só dentro de
+   `.chat-ui` (a gaveta do chat); o escritório, os modais e a barra continuam pixelados.
+
+   Fora de camada de propósito: regras sem camada vencem a camada `base` (o `* { font-pixel }`) e a `utilities` do
+   Tailwind (`text-sm` = 20px, `border-2`, `rounded-none`), sem tocar nos componentes. */
+
+.chat-ui {
+  --chat-sans: 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif;
+  --chat-mono: 'Cascadia Mono', 'Cascadia Code', Consolas, ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: var(--chat-sans);
+  font-size: 14px;
+  line-height: 1.5;
+  text-rendering: optimizeLegibility;
+}
+
+.chat-ui * {
+  font-family: var(--chat-sans);
+}
+
+/* Código, comandos e diffs continuam monoespaçados. */
+.chat-ui .chat-mono,
+.chat-ui .chat-mono *,
+.chat-ui pre,
+.chat-ui code,
+.chat-ui kbd {
+  font-family: var(--chat-mono);
+}
+.chat-ui .chat-markdown {
+  --chat-mono: 'Cascadia Mono', 'Cascadia Code', Consolas, ui-monospace, SFMono-Regular, Menlo, monospace;
+  line-height: 1.55;
+}
+
+/* A escala de texto da gaveta (a do escritório é de pixel art: 18–30px). */
+.chat-ui .text-2xs {
+  font-size: 11px;
+}
+.chat-ui .text-xs {
+  font-size: 12px;
+}
+.chat-ui .text-sm {
+  font-size: 14px;
+}
+.chat-ui .text-base {
+  font-size: 14px;
+}
+.chat-ui .text-lg {
+  font-size: 16px;
+  font-weight: 600;
+}
+
+/* Markdown: títulos e código no tamanho do texto ao redor. */
+.chat-ui .chat-markdown h1 {
+  font-size: 20px;
+  font-weight: 600;
+}
+.chat-ui .chat-markdown h2 {
+  font-size: 17px;
+  font-weight: 600;
+}
+.chat-ui .chat-markdown h3,
+.chat-ui .chat-markdown h4,
+.chat-ui .chat-markdown h5,
+.chat-ui .chat-markdown h6 {
+  font-size: 15px;
+  font-weight: 600;
+}
+.chat-ui .chat-markdown code {
+  font-size: 12.5px;
+}
+.chat-ui .chat-markdown :not(pre) > code {
+  border-radius: 3px;
+}
+.chat-ui .chat-markdown .chat-code-bar,
+.chat-ui .chat-markdown .chat-code-copy {
+  font-size: 12px;
+}
+.chat-ui .chat-markdown strong,
+.chat-ui .chat-markdown b {
+  font-weight: 600;
+}
+
+/* Bordas finas e cantos arredondados, como o chat do VS Code. */
+.chat-ui .border-2 {
+  border-width: 1px;
+}
+.chat-ui .rounded-none,
+.chat-ui button,
+.chat-ui select,
+.chat-ui input,
+.chat-ui textarea {
+  border-radius: 4px;
+}
+.chat-ui .chat-markdown .chat-code,
+.chat-ui .chat-markdown .chat-table {
+  border-width: 1px;
+  border-radius: 6px;
+  overflow: hidden;
+}
+.chat-ui .chat-markdown .chat-code-bar {
+  border-bottom-width: 1px;
+}
+.chat-ui .chat-markdown th,
+.chat-ui .chat-markdown td {
+  border-width: 1px;
+}
+
+/* A caixa de envio: a altura cresce em linhas desta medida (Composer lê o line-height calculado). */
+.chat-ui textarea {
+  line-height: 20px;
+}

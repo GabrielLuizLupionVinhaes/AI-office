@@ -28,9 +28,12 @@ const HOST_INFO: HostInfo = {
   claudeCodeVersion: null,
   subscriptionType: null,
   models: [
-    { value: 'default', displayName: 'Padrão (Opus 5.5)', supportsAutoMode: true },
-    { value: 'sonnet', displayName: 'Sonnet 5.5', supportsAutoMode: true },
-    { value: 'haiku', displayName: 'Haiku 4.5', supportsAutoMode: false },
+    {
+      value: 'default', displayName: 'Padrão (Opus 5.5)', supportsAutoMode: true,
+      effortLevels: ['low', 'medium', 'high', 'xhigh', 'max'],
+    },
+    { value: 'sonnet', displayName: 'Sonnet 5.5', supportsAutoMode: true, effortLevels: ['low', 'medium', 'high'] },
+    { value: 'haiku', displayName: 'Haiku 4.5', supportsAutoMode: false, effortLevels: [] },
   ],
   permissionModes: ['default', 'acceptEdits', 'plan', 'auto'],
 };
@@ -235,6 +238,63 @@ describe('ChatDrawer', () => {
     act(() => fake.emit(env(2, { type: 'settings', model: 'sonnet', permissionMode: 'plan' })));
     expect(model.value).toBe('sonnet');
     expect(mode.value).toBe('plan');
+  });
+
+  it('the effort selector lists the levels of the current model and calls setEffort', async () => {
+    const fake = fakeApi({ summary: summary({ model: 'default', lastSeq: 1 }) });
+    window.escritorio = fake.api;
+    renderDrawer();
+    const effort = screen.getByRole('combobox', { name: 'Esforço' }) as HTMLSelectElement;
+    await waitFor(() =>
+      expect(optionLabels(effort)).toEqual(['Padrão', 'Baixo', 'Médio', 'Alto', 'Extra alto', 'Máximo']),
+    );
+    expect(effort.value).toBe('');
+    expect(effort.disabled).toBe(false);
+
+    fireEvent.change(effort, { target: { value: 'high' } });
+    await waitFor(() =>
+      expect(fake.calls('agent.setEffort')).toEqual([{ type: 'agent.setEffort', agentId: 'a1', effort: 'high' }]),
+    );
+    act(() => fake.emit(env(2, { type: 'settings', model: 'default', permissionMode: 'default', effort: 'high' })));
+    expect(effort.value).toBe('high');
+
+    fireEvent.change(effort, { target: { value: '' } }); // Padrão: volta ao do modelo
+    await waitFor(() => expect(fake.calls('agent.setEffort').at(-1)).toMatchObject({ effort: null }));
+
+    // Outro modelo, outros níveis; o nível atual continua à vista mesmo se o modelo não o tiver.
+    act(() => fake.emit(env(3, { type: 'settings', model: 'sonnet', permissionMode: 'default', effort: 'max' })));
+    expect(optionLabels(effort)).toEqual(['Padrão', 'Baixo', 'Médio', 'Alto', 'Máximo']);
+    expect(effort.value).toBe('max');
+  });
+
+  it('the effort selector is off for a model without effort and for a service without it', async () => {
+    let fake = fakeApi({ summary: summary({ model: 'haiku', lastSeq: 1 }) });
+    window.escritorio = fake.api;
+    renderDrawer();
+    let effort = screen.getByRole('combobox', { name: 'Esforço' }) as HTMLSelectElement;
+    await waitFor(() => expect(optionLabels(screen.getByRole('combobox', { name: 'Modelo' }))).toHaveLength(3));
+    expect(effort.disabled).toBe(true);
+    expect(optionLabels(effort)).toEqual(['Padrão']);
+    cleanup();
+    clearHostInfoCache();
+
+    // Serviço 0.1.0 (ainda não atualizado): os modelos não trazem `effortLevels`.
+    const oldService: HostInfo = {
+      ...HOST_INFO,
+      models: HOST_INFO.models.map(({ effortLevels: _drop, ...m }) => m),
+    };
+    fake = fakeApi({ hostInfo: oldService, summary: summary({ model: 'default', lastSeq: 1 }) });
+    window.escritorio = fake.api;
+    renderDrawer();
+    effort = screen.getByRole('combobox', { name: 'Esforço' }) as HTMLSelectElement;
+    await waitFor(() => expect(optionLabels(screen.getByRole('combobox', { name: 'Modelo' }))).toHaveLength(3));
+    expect(effort.disabled).toBe(true);
+  });
+
+  it('the chat uses the modern (non-pixel) font scope', () => {
+    window.escritorio = fakeApi().api;
+    renderDrawer();
+    expect(screen.getByTestId('chat-drawer').querySelector('.chat-ui')).toBeTruthy();
   });
 
   it('hides bypass for root and disables Auto for models without it', async () => {

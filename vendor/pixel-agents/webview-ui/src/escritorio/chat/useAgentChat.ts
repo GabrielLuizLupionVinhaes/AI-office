@@ -3,6 +3,7 @@
 import type {
   ClientRequest,
   Decision,
+  EffortLevel,
   HostInfo,
   PermissionModeId,
   RequestResult,
@@ -32,6 +33,8 @@ export interface AgentChat {
   interrupt(): Promise<void>;
   setModel(model: string): Promise<void>;
   setMode(mode: PermissionModeId): Promise<void>;
+  /** null volta ao padrão do modelo. */
+  setEffort(effort: EffortLevel | null): Promise<void>;
   respond(requestId: string, decision: Decision): Promise<void>;
 }
 
@@ -222,11 +225,15 @@ export function useAgentChat(key: AgentKey | null): AgentChat {
     (mode: PermissionModeId) => command((agentId) => ({ type: 'agent.setMode', agentId, mode })),
     [command],
   );
+  const setEffort = useCallback(
+    (effort: EffortLevel | null) => command((agentId) => ({ type: 'agent.setEffort', agentId, effort })),
+    [command],
+  );
   const respond = useCallback(
     (requestId: string, decision: Decision) =>
       command((agentId) => ({ type: 'agent.respond', agentId, requestId, decision })),
     [command],
   );
 
-  return { state, hostInfo, loadError, loadOlder, send, interrupt, setModel, setMode, respond };
+  return { state, hostInfo, loadError, loadOlder, send, interrupt, setModel, setMode, setEffort, respond };
 }

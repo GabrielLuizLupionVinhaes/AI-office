@@ -1,6 +1,6 @@
-// escritorio-ia: arquivo novo. Cabeçalho do chat: nome, `servidor · pasta`, selo de estado, seletores de modelo e
-// modo, barra de contexto e o botão Parar (só enquanto o agente trabalha).
-import type { AgentState, HostInfo, PermissionModeId } from '@escritorio-ia/protocol';
+// escritorio-ia: arquivo novo. Cabeçalho do chat: nome, `servidor · pasta`, selo de estado, seletores de modelo,
+// modo e esforço, barra de contexto e o botão Parar (só enquanto o agente trabalha).
+import type { AgentState, EffortLevel, HostInfo, PermissionModeId } from '@escritorio-ia/protocol';
 import { useState } from 'react';
 
 import { Button } from '../../components/ui/Button.js';
@@ -70,6 +70,38 @@ export function modelOptions(hostInfo: HostInfo | null, current: string | null):
   return options;
 }
 
+/** Rótulos do esforço (`/effort` do Claude Code); `Padrão` é o do modelo. */
+export const EFFORT_LABEL: Record<EffortLevel, string> = {
+  low: 'Baixo',
+  medium: 'Médio',
+  high: 'Alto',
+  xhigh: 'Extra alto',
+  max: 'Máximo',
+};
+export const EFFORT_DEFAULT_LABEL = 'Padrão';
+
+/**
+ * O seletor de esforço: `Padrão` e os níveis que o modelo atual aceita; o nível escolhido continua à vista mesmo se
+ * o modelo não o tiver (o Claude Code o rebaixa). Desligado para um modelo sem esforço e para um serviço que ainda
+ * não informa os níveis (versão 0.1.0, antes da atualização).
+ */
+export function effortOptions(
+  hostInfo: HostInfo | null,
+  model: string | null,
+  current: EffortLevel | null,
+): { options: Array<{ value: EffortLevel | ''; label: string }>; disabled: boolean } {
+  const levels = hostInfo?.models.find((m) => m.value === model)?.effortLevels ?? [];
+  const shown: EffortLevel[] = [...levels];
+  if (current && !shown.includes(current)) shown.push(current);
+  return {
+    options: [
+      { value: '', label: EFFORT_DEFAULT_LABEL },
+      ...shown.map((value) => ({ value, label: EFFORT_LABEL[value] })),
+    ],
+    disabled: levels.length === 0,
+  };
+}
+
 /** Janela de contexto (Global Constraints do Plano 3): 1 000 000; 200 000 para os ids com `haiku-4-5`. */
 export function contextWindowFor(model: string): number {
   return model.includes('haiku-4-5') ? 200_000 : 1_000_000;
@@ -111,12 +143,14 @@ export interface ChatHeaderProps {
   state: AgentState;
   model: string | null;
   mode: PermissionModeId | null;
+  effort: EffortLevel | null;
   usedTokens: number | null;
   /** O modelo que decide a janela de contexto (o que respondeu por último, ou o pedido). */
   contextModel: string;
   hostInfo: HostInfo | null;
   onSetModel: (model: string) => Promise<void>;
   onSetMode: (mode: PermissionModeId) => Promise<void>;
+  onSetEffort: (effort: EffortLevel | null) => Promise<void>;
   onInterrupt: () => Promise<void>;
   onClose: () => void;
 }
@@ -128,17 +162,20 @@ export function ChatHeader({
   state,
   model,
   mode,
+  effort,
   usedTokens,
   contextModel,
   hostInfo,
   onSetModel,
   onSetMode,
+  onSetEffort,
   onInterrupt,
   onClose,
 }: ChatHeaderProps) {
   const [stopping, setStopping] = useState(false);
   const models = modelOptions(hostInfo, model);
   const modes = modeOptions(hostInfo, model, mode);
+  const efforts = effortOptions(hostInfo, model, effort);
   const badge = badgeText(state, offline);
 
   const stop = () => {
@@ -205,6 +242,27 @@ export function ChatHeader({
           >
             {modes.map((o) => (
               <option key={o.value} value={o.value} disabled={o.disabled}>
+                {o.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="flex items-center gap-4">
+          <span className="text-text-muted">Esforço</span>
+          <select
+            aria-label="Esforço"
+            data-testid="chat-effort"
+            className={select}
+            value={effort ?? ''}
+            disabled={offline || efforts.disabled}
+            title={efforts.disabled ? 'Este modelo não tem níveis de esforço.' : undefined}
+            onChange={(e) => {
+              const value = e.target.value;
+              void onSetEffort(value === '' ? null : (value as EffortLevel)).catch(() => {});
+            }}
+          >
+            {efforts.options.map((o) => (
+              <option key={o.value || 'default'} value={o.value}>
                 {o.label}
               </option>
             ))}
