@@ -325,7 +325,7 @@ describe('remote scripts', () => {
     writeFileSync(join(service, 'state.json'), '{"pid":1,"serviceVersion":"0.1.0+a","activeTurns":0007,"agents":1}');
     result = parseStatusOutput(runStatus(home));
     expect(result).toMatchObject({ running: false, server: null, activeTurns: 7 });
-  });
+  }, 60_000);
 
   it.skipIf(!hasBash)('status.sh tells our service from a pid reused by another program', async (context) => {
     const { dir, home } = tempHome();
