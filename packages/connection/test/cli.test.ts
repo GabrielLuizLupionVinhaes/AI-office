@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { describe, expect, it } from 'vitest';
-import { contiguity, parseArgs, STOP_SCRIPT } from '../src/cli.js';
+import { contiguity, createReconnectCounter, parseArgs, STOP_SCRIPT } from '../src/cli.js';
 
 const hasBash = spawnSync('bash', ['-c', 'exit 0'], { timeout: 30_000 }).status === 0;
 
@@ -18,6 +18,27 @@ describe('cli', () => {
     expect(parseArgs(['vps', 'status', 'extra']).ok).toBe(false);
     expect(parseArgs(['vps', 'smoke', '/a', 'extra']).ok).toBe(false);
     expect(parseArgs(['', 'status']).ok).toBe(false);
+    expect(parseArgs(['user@host.example-1', 'status']).ok).toBe(true);
+    for (const host of ['-oHostName=x', 'a b', 'h;rm', 'h/x']) expect(parseArgs([host, 'status']).ok).toBe(false);
+    for (const cwd of ['C:/Program Files/Git/root/x', 'c:\\x', '~/x', 'rel/x', '/root\\x']) {
+      const r = parseArgs(['vps', 'smoke', cwd]);
+      expect(r.ok).toBe(false);
+      if (!r.ok) expect(r.error).toContain('MSYS_NO_PATHCONV=1');
+    }
+  });
+
+  it('counts reconnections only after the deliberate drop', () => {
+    const feed = (c: ReturnType<typeof createReconnectCounter>, states: string[]) => states.forEach((s) => c.onState(s as never));
+    const c = createReconnectCounter();
+    feed(c, ['connecting', 'tunneling', 'connected']);
+    c.arm();
+    feed(c, ['reconnecting', 'connecting', 'tunneling', 'connected']);
+    expect(c.count).toBe(1);
+    feed(c, ['connected']);
+    expect(c.count).toBe(1);
+    const early = createReconnectCounter();
+    feed(early, ['connecting', 'reconnecting', 'connecting', 'connected']);
+    expect(early.count).toBe(0);
   });
 
   it('counts gaps and duplicates in a seq list', () => {

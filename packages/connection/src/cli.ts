@@ -5,11 +5,12 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import type { AgentSummary, EventEnvelope, HostInfo } from '@escritorio-ia/protocol';
 import { defaultAskpassDir, installAskpass } from './askpass.js';
-import { buildServiceBundle } from './bundle.js';
+import { buildServiceBundle, type ServiceBundle } from './bundle.js';
 import { HostConnection, type HostState, type HostStatus } from './hostConnection.js';
+import { InstallError } from './installer.js';
 import { PasswordVault } from './passwordVault.js';
-import type { ServiceClient } from './serviceClient.js';
-import { createSshExec } from './sshExec.js';
+import { ServiceRequestError, type ServiceClient } from './serviceClient.js';
+import { classifySshError, createSshExec, SshError } from './sshExec.js';
 import { openTunnel, type Tunnel } from './tunnel.js';
 
 export const USAGE = 'Uso: node tools/connect.mjs <host> <status | smoke <cwd> | drop-test <cwd> | stop-service>';
@@ -23,6 +24,10 @@ export type ParsedArgs =
 export function parseArgs(argv: string[]): ParsedArgs {
   const [host, command, ...rest] = argv;
   if (!host) return { ok: false, error: 'Informe o servidor.' };
+  // O host vai ao ssh.exe sem "--": um host começando com "-" viraria opção.
+  if (host.startsWith('-') || !/^[A-Za-z0-9._@-]+$/.test(host)) {
+    return { ok: false, error: 'Servidor inválido: use apenas letras, números e . _ @ - (sem começar com "-").' };
+  }
   if (!command) return { ok: false, error: 'Informe o comando.' };
   if (command === 'status' || command === 'stop-service') {
     if (rest.length > 0) return { ok: false, error: `O comando ${command} não aceita argumentos.` };
@@ -30,7 +35,14 @@ export function parseArgs(argv: string[]): ParsedArgs {
   }
   if (command === 'smoke' || command === 'drop-test') {
     if (rest.length !== 1 || !rest[0]) return { ok: false, error: `O comando ${command} exige exatamente uma pasta (cwd).` };
-    return { ok: true, host, command, cwd: rest[0] };
+    const cwd = rest[0];
+    if (!cwd.startsWith('/') || cwd.includes('\\') || /^[A-Za-z]:/.test(cwd)) {
+      return {
+        ok: false,
+        error: 'A pasta (cwd) deve ser um caminho absoluto do servidor, como /root/x. No Git Bash o Windows converte /root/x em C:/Program Files/...: use MSYS_NO_PATHCONV=1 antes do comando, ou rode pelo PowerShell.',
+      };
+    }
+    return { ok: true, host, command, cwd };
   }
   return { ok: false, error: `Comando desconhecido: ${command}` };
 }
@@ -49,8 +61,25 @@ export function contiguity(seqs: number[]): { gaps: number; duplicates: number }
   return { gaps, duplicates };
 }
 
+/** Pura: conta reconexões (reconnecting seguido de connected) depois de armada, no momento da queda provocada. */
+export function createReconnectCounter(): { arm(): void; onState(state: HostState): void; readonly count: number } {
+  let armed = false;
+  let pending = false;
+  let count = 0;
+  return {
+    arm() { armed = true; },
+    onState(state) {
+      if (!armed) return;
+      if (state === 'reconnecting') pending = true;
+      else if (state === 'connected' && pending) { pending = false; count++; }
+    },
+    get count() { return count; },
+  };
+}
+
 /** Roda no servidor por `bash -s` (chega pela entrada padrão). Não escreve nada; só manda TERM, nunca -9. */
 export const STOP_SCRIPT = `set -euo pipefail
+export LC_ALL=C
 
 BASE="$HOME/.escritorio-ia"
 APP="$BASE/service/app"
@@ -59,7 +88,7 @@ CANDS=()
 # Mesma regra do bloco comum de install.sh: só é o nosso serviço quem passar por tudo isto.
 is_our_service() {
   local pid="$1" app_dir='' proc_cwd='' name='' arg='' count=0 first='' second=''
-  [[ "$pid" =~ ^[0-9]+$ ]] || return 1
+  [[ "$pid" =~ ^[1-9][0-9]*$ ]] || return 1
   kill -0 "$pid" 2>/dev/null || return 1
   IFS= read -r name 2>/dev/null < "/proc/$pid/comm" || [ -n "$name" ] || return 1
   [ "$name" = node ] || return 1
@@ -75,14 +104,10 @@ is_our_service() {
   case "$second" in service.mjs | */service.mjs) ;; *) return 1 ;; esac
 }
 
-# Candidatos: o pid do server.json e a varredura de /proc (primeiro filtro: o comm, lido sem fork).
+# Candidatos: a varredura de /proc (primeiro filtro: o comm, lido sem fork); o pid do server.json também aparece nela.
 collect() {
   local entry='' pid='' name=''
   CANDS=()
-  if [ -r "$BASE/service/server.json" ]; then
-    pid="$(grep -o '"pid"[[:space:]]*:[[:space:]]*[0-9]*' "$BASE/service/server.json" </dev/null 2>/dev/null | grep -o '[0-9]*$' | head -n 1)" || pid=''
-    if [[ "$pid" =~ ^[0-9]+$ ]] && is_our_service "$pid"; then CANDS+=("$pid"); fi
-  fi
   for entry in /proc/[1-9]*; do
     pid="\${entry#/proc/}"
     name=''
@@ -133,6 +158,18 @@ function formatStatus(s: HostStatus): string {
 
 class CliFailure extends Error {}
 
+/** Nunca devolve stderr de ssh nem a saída de um script (leva o token). */
+function describeError(error: unknown): string {
+  if (error instanceof CliFailure) return error.message;
+  if (error instanceof ServiceRequestError) return `Falha do serviço (${error.code}): ${error.message}`;
+  if (error instanceof SshError) return `Falha de SSH: ${error.kind}`;
+  if (error instanceof InstallError) {
+    const tail = error.logTail.split(/\r?\n/).filter(Boolean).slice(-10).map((l) => `LOG ${l}`).join('\n');
+    return `Falha na instalação (${error.kind}): ${error.message}${tail ? `\n${tail}` : ''}`;
+  }
+  return `Falha inesperada${error instanceof Error ? ` (${error.name})` : ''}`;
+}
+
 async function withTimeout<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
   let timer!: NodeJS.Timeout;
   const timeout = new Promise<never>((_, reject) => {
@@ -151,7 +188,7 @@ interface Ctx {
   exec: ReturnType<typeof createSshExec>;
   password: string | null;
   tunnel: { latest: Tunnel | null };
-  reconnects: { n: number };
+  reconnects: ReturnType<typeof createReconnectCounter>;
 }
 
 async function connectAndWait(ctx: Ctx, deadlineMs: number): Promise<ServiceClient> {
@@ -159,9 +196,12 @@ async function connectAndWait(ctx: Ctx, deadlineMs: number): Promise<ServiceClie
   const outcome = new Promise<void>((r) => (resolveOutcome = r));
   const check = (s: HostStatus) => { if (s.state === 'connected' || TERMINAL.includes(s.state)) resolveOutcome(); };
   ctx.conn.onStatus(check);
-  await ctx.conn.connect(ctx.password ? { value: ctx.password, remember: false } : undefined);
-  check(ctx.conn.status);
-  await withTimeout(outcome, deadlineMs, 'a conexão não chegou a um resultado');
+  // O prazo vale desde antes do connect(): a primeira tentativa também conta.
+  await withTimeout((async () => {
+    await ctx.conn.connect(ctx.password ? { value: ctx.password, remember: false } : undefined);
+    check(ctx.conn.status);
+    await outcome;
+  })(), deadlineMs, 'a conexão não chegou a um resultado');
   const s = ctx.conn.status;
   const client = ctx.conn.client;
   if (s.state !== 'connected' || !client) {
@@ -217,6 +257,23 @@ function watchTurn(conn: HostConnection, onDelta?: (count: number) => void): Tur
   return w;
 }
 
+/** O cliente conectado agora, ou o da próxima conexão se vier em até `ms`; null se não vier. */
+async function waitForClient(conn: HostConnection, ms: number): Promise<ServiceClient | null> {
+  if (conn.client) return conn.client;
+  let off = () => {};
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    await new Promise<void>((resolveWait) => {
+      off = conn.onStatus((s) => { if (s.state === 'connected' || TERMINAL.includes(s.state)) resolveWait(); });
+      timer = setTimeout(resolveWait, ms);
+    });
+  } finally {
+    off();
+    clearTimeout(timer);
+  }
+  return conn.client;
+}
+
 async function runChat(ctx: Ctx, cwd: string, text: string, turnMs: number, watch: TurnWatch, client: ServiceClient): Promise<void> {
   const model = await pickHaiku(client);
   const agent = await client.request<AgentSummary>({ type: 'agent.create', name: 'smoke', cwd, model, permissionMode: 'default' });
@@ -226,9 +283,13 @@ async function runChat(ctx: Ctx, cwd: string, text: string, turnMs: number, watc
     await client.request({ type: 'agent.send', agentId: agent.agentId, text });
     await withTimeout(watch.done, turnMs, 'o turno não terminou');
   } finally {
-    // O cliente do momento pode ser outro (reconexão): usa o atual.
-    const current = ctx.conn.client ?? client;
-    await current.request({ type: 'agent.close', agentId: agent.agentId }).catch(() => undefined);
+    // Se a conexão caiu, espera (limitado) a volta para fechar o agente pelo cliente atual.
+    const current = await waitForClient(ctx.conn, 60_000);
+    if (!current) {
+      process.stderr.write('Aviso: a conexão não voltou; o agente pode continuar no servidor (stop-service o encerra).\n');
+    } else {
+      await current.request({ type: 'agent.close', agentId: agent.agentId }).catch(() => undefined);
+    }
   }
 }
 
@@ -265,6 +326,7 @@ async function cmdDropTest(ctx: Ctx, cwd: string): Promise<number> {
   const watch = watchTurn(ctx.conn, (count) => {
     if (!dropped && count >= 20) {
       dropped = true;
+      ctx.reconnects.arm();
       log('Derrubando o túnel (processo do ssh).');
       ctx.tunnel.latest?.process.kill();
     }
@@ -274,16 +336,19 @@ async function cmdDropTest(ctx: Ctx, cwd: string): Promise<number> {
   const end = watch.turnEnd;
   const { gaps, duplicates } = contiguity(watch.seqs);
   log(`TURN_END ${end?.subtype ?? '-'}`);
-  log(`RECONNECTS ${ctx.reconnects.n}`);
+  log(`RECONNECTS ${ctx.reconnects.count}`);
   log(`GAPS ${gaps}`);
   log(`DUPLICATES ${duplicates}`);
-  return ctx.reconnects.n >= 1 && gaps === 0 && duplicates === 0 && end?.subtype === 'success' ? 0 : 1;
+  return ctx.reconnects.count >= 1 && gaps === 0 && duplicates === 0 && end?.subtype === 'success' ? 0 : 1;
 }
 
 async function cmdStop(ctx: Ctx): Promise<number> {
   const r = await ctx.exec.run(ctx.host, 'bash -s', { password: ctx.password, stdin: STOP_SCRIPT, timeoutMs: 60_000 });
   const lines = r.stdout.split(/\r?\n/).filter((l) => l.startsWith('ESCRITORIO_STOP '));
   for (const l of lines) log(l);
+  if (r.code !== 0 || lines.length === 0) {
+    log(`FALHA stop-service: código de saída ${r.code}, tipo ${classifySshError(r.stderr)}`);
+  }
   return lines.some((l) => l === 'ESCRITORIO_STOP parado' || l === 'ESCRITORIO_STOP nada_a_parar') ? 0 : 1;
 }
 
@@ -309,9 +374,10 @@ export async function main(argv: string[]): Promise<number> {
     ? resolve(here, '..', '..', '..', '..')
     : resolve(here, '..', '..');
   const serviceDistDir = join(repoRoot, 'packages', 'service', 'dist');
-  let bundle;
+  let bundle: ServiceBundle = { tarGzPath: '', version: '' };
   try {
-    bundle = buildServiceBundle({ serviceDistDir, outDir: join(dataDir, 'bundle') });
+    // stop-service só usa o ssh: não exige o build do serviço.
+    if (args.command !== 'stop-service') bundle = buildServiceBundle({ serviceDistDir, outDir: join(dataDir, 'bundle') });
   } catch (error) {
     if (!existsSync(serviceDistDir)) {
       process.stderr.write('O serviço ainda não foi compilado. Rode primeiro: node packages/service/scripts/build.mjs\n');
@@ -339,12 +405,10 @@ export async function main(argv: string[]): Promise<number> {
       return t;
     },
   });
-  const reconnects = { n: 0 };
-  let previous: HostState = 'idle';
+  const reconnects = createReconnectCounter();
   conn.onStatus((s) => {
     log(formatStatus(s));
-    if (previous === 'reconnecting' && s.state === 'connected') reconnects.n++;
-    previous = s.state;
+    reconnects.onState(s.state);
   });
 
   const ctx: Ctx = { host: args.host, conn, exec, password, tunnel, reconnects };
@@ -356,7 +420,7 @@ export async function main(argv: string[]): Promise<number> {
       case 'stop-service': return await cmdStop(ctx);
     }
   } catch (error) {
-    process.stderr.write(`${error instanceof CliFailure ? error.message : `Falha: ${(error as Error).name}`}\n`);
+    process.stderr.write(`${describeError(error)}\n`);
     return 1;
   } finally {
     await conn.disconnect().catch(() => undefined);
