@@ -24,7 +24,7 @@ import { applyReportedContext } from './contextUsage.js';
 import { hookProviderById } from './providers/index.js';
 import { registerTerminalRoutes } from './terminal/terminalRoutes.js';
 import type { TerminalSessions } from './terminal/terminalSessions.js';
-import type { AgentState } from './types.js';
+import type { AgentState, RemoteLauncher } from './types.js'; // escritorio-ia: RemoteLauncher
 import {
   PRIVILEGED_BROADCAST_TYPES,
   recordUsageReport,
@@ -72,6 +72,8 @@ export interface HttpServerOptions {
    *  privileged standalone handshake may arrive under -- e.g. a reverse proxy's
    *  public name. See wsAuth.privilegedHostnames. */
   allowedHosts?: readonly string[];
+  /** escritorio-ia: launches/closes remote agents and lists the rooms; absent = original local behavior. */
+  remote?: RemoteLauncher; // escritorio-ia
 }
 
 /** Result of createHttpServer(). */
@@ -295,6 +297,7 @@ function registerWebSocketRoute(
           packageRoot: options.packageRoot,
           privileged,
           ptyManager: options.ptyManager,
+          remote: options.remote, // escritorio-ia
         });
       } catch {
         // Malformed JSON, ignore

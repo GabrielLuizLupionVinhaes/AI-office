@@ -1,7 +1,14 @@
 import type * as vscode from 'vscode';
 
+import type { Directory } from '../../core/src/messages.js'; // escritorio-ia: para RemoteLauncher
 import type { BackgroundSpawns } from './backgroundSpawns.js';
 
+/** escritorio-ia: launches/closes the office's REMOTE agents and lists the rooms (salas) as Directories. */
+export interface RemoteLauncher { // escritorio-ia
+  launch(directoryPath: string, palette: number | undefined): Promise<void>; // escritorio-ia
+  close(officeAgentId: number): Promise<void>; // escritorio-ia
+  listDirectories(): Directory[]; // escritorio-ia: salas como Directory { name, path: 'room://<id>', source: 'host' }
+} // escritorio-ia
 export interface AgentState {
   id: number;
   sessionId: string;

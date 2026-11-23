@@ -45,6 +45,7 @@ import { claudeProvider, hookProviderById, hookProviders } from './providers/ind
 import { recentCharactersMessage, recordCharacterUse } from './recentCharacters.js';
 import { launchStandaloneAgent } from './terminal/standaloneAgentLauncher.js';
 import type { TerminalSessions } from './terminal/terminalSessions.js';
+import type { RemoteLauncher } from './types.js'; // escritorio-ia
 import { applyUsageBridgeChoice, usageSnapshotMessages } from './usageLimits.js';
 
 type WsSend = (message: Record<string, unknown>) => void;
@@ -96,6 +97,8 @@ export interface ClientMessageContext {
   /** PTY terminals for standalone-launched agents. Absent in VS Code embedded
    *  mode, where the editor owns terminal lifecycle. */
   ptyManager?: TerminalSessions;
+  /** escritorio-ia: remote agents and rooms (HttpServerOptions.remote); absent = original behavior. */
+  remote?: RemoteLauncher; // escritorio-ia
 }
 
 // ── Setting key constants (mirror adapters/vscode/constants.ts) ──
@@ -142,7 +145,7 @@ function shownHostDirectoriesFor(ctx: ClientMessageContext): HostDirectoryEntry[
 function directoriesMessage(ctx: ClientMessageContext) {
   return {
     type: 'directoriesLoaded',
-    directories: listDirectories(shownHostDirectoriesFor(ctx)),
+    directories: listDirectories(shownHostDirectoriesFor(ctx), ctx.remote?.listDirectories()), // escritorio-ia: + salas
   } as const;
 }
 
@@ -175,6 +178,10 @@ export function handleClientMessage(
       break;
 
     case 'launchAgent': {
+      if (ctx.remote) { // escritorio-ia: o serviço remoto cria o agente; a RemoteBridge traz o personagem
+        void launchRemote(ctx.remote, store, msg, send); // escritorio-ia
+        break; // escritorio-ia
+      } // escritorio-ia
       // Standalone can launch: the agent runs in a server-side PTY streamed to
       // the browser drawer (a shell running as the operator -- privileged, like
       // every message past the read-only gate above).
@@ -259,6 +266,10 @@ export function handleClientMessage(
       // an agentClosed broadcast.
       const id = msg.id as number;
       const agent = store.get(id);
+      if (agent && ctx.remote) { // escritorio-ia: fecha no serviço; sai do store quando a RemoteBridge souber
+        void closeRemote(ctx.remote, id); // escritorio-ia
+        break; // escritorio-ia
+      } // escritorio-ia
       if (agent && runtime) {
         // dispose() is a no-op for agents with no terminal, so this is safe for
         // both shapes. The PTY's onExit handler does the store cleanup for
@@ -484,6 +495,7 @@ export function handleClientMessage(
         broadcast: (message) => store.broadcast(message),
         reply: send,
         suggestions: () => [], // escritorio-ia: sem varredura do ~/.claude/projects local
+        extraDirectories: () => ctx.remote?.listDirectories() ?? [], // escritorio-ia: salas
       });
       break;
 
@@ -495,6 +507,33 @@ export function handleClientMessage(
   }
 }
 
+/** escritorio-ia: launchAgent through the RemoteLauncher; a failure answers the asking office as directoryRejected. */
+async function launchRemote( // escritorio-ia
+  remote: RemoteLauncher, // escritorio-ia
+  store: AgentStateStore, // escritorio-ia
+  msg: Record<string, unknown>, // escritorio-ia
+  send: WsSend, // escritorio-ia
+): Promise<void> { // escritorio-ia
+  const directoryPath = typeof msg.directoryPath === 'string' ? msg.directoryPath : ''; // escritorio-ia
+  const picked = rosterPick(msg.palette, getPaletteCount()); // escritorio-ia: a mesma validação do caminho local
+  try { // escritorio-ia
+    await remote.launch(directoryPath, picked); // escritorio-ia
+  } catch (err) { // escritorio-ia
+    const reason = err instanceof Error ? err.message : String(err); // escritorio-ia
+    send({ type: 'directoryRejected', path: directoryPath, reason }); // escritorio-ia
+    return; // escritorio-ia
+  } // escritorio-ia
+  const recent = recordCharacterUse(picked); // escritorio-ia: como no caminho local, a escolha vai à frente do elenco
+  if (recent) store.broadcast(recent); // escritorio-ia
+} // escritorio-ia
+/** escritorio-ia: closeAgent through the RemoteLauncher (fire-and-forget; a failure is only logged). */
+async function closeRemote(remote: RemoteLauncher, id: number): Promise<void> { // escritorio-ia
+  try { // escritorio-ia
+    await remote.close(id); // escritorio-ia
+  } catch (err) { // escritorio-ia
+    console.error(`[Pixel Agents] Closing remote agent ${id} failed:`, err); // escritorio-ia
+  } // escritorio-ia
+} // escritorio-ia
 /**
  * Run the install/uninstall side effect, then persist the provider's preference — only after it settled and only when
  * the on-disk result agrees. Writing it first strands the user when an uninstall fails: entries keep firing while the
@@ -597,7 +636,10 @@ function handleWebviewReady(send: WsSend, ctx: ClientMessageContext): void {
   // the terminal is unavailable (with the reason) because launchAgent and the
   // terminal socket would refuse it anyway -- better a disabled button that
   // says why than one that silently does nothing.
-  if (ctx.ptyManager) {
+  if (ctx.remote) { // escritorio-ia: agentes remotos — os controles de lançar aparecem para o escritório com token
+    const privileged = ctx.privileged === true; // escritorio-ia
+    send({ type: 'terminalAvailability', available: privileged, reason: privileged ? undefined : TERMINAL_REQUIRES_TOKEN_REASON }); // escritorio-ia
+  } else if (ctx.ptyManager) { // escritorio-ia: (era `if`)
     const privileged = ctx.privileged === true;
     send({
       type: 'terminalAvailability',
@@ -706,7 +748,7 @@ function handleWebviewReady(send: WsSend, ctx: ClientMessageContext): void {
   // workspace folders. Gated on ptyManager for the same reason
   // terminalAvailability is: no ptyManager means VS Code embedded mode, whose
   // adapter contributes its own Directories.
-  if (ctx.ptyManager) {
+  if (ctx.ptyManager || ctx.remote) { // escritorio-ia: as salas remotas também
     send(directoriesMessage(ctx));
   }
 

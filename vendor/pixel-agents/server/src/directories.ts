@@ -100,6 +100,7 @@ export function validateDirectoryPath(raw: string): DirectorySaveResult {
 export function buildDirectoryUnion(
   userDirectories: UserDirectory[],
   hostDirectories: HostDirectoryEntry[],
+  extraDirectories: readonly Directory[] = [], // escritorio-ia: salas remotas (room://<id>), já prontas
 ): Directory[] {
   const byPath = new Map<string, Directory>();
   for (const host of hostDirectories) {
@@ -109,6 +110,8 @@ export function buildDirectoryUnion(
       source: 'host',
     });
   }
+  // escritorio-ia: chave pelo caminho cru (room://… não é caminho local), sempre como 'host'
+  for (const extra of extraDirectories) byPath.set(`extra:${extra.path}`, { ...extra, source: 'host' }); // escritorio-ia
   // User entries are applied second, so they overwrite a host entry at the same
   // path. Insertion order is irrelevant: the result is sorted below.
   for (const user of userDirectories) {
@@ -127,8 +130,8 @@ function userDirectory(user: UserDirectory): Directory {
 }
 
 /** The union for this host, read fresh from the shared config. */
-export function listDirectories(hostDirectories: HostDirectoryEntry[]): Directory[] {
-  return buildDirectoryUnion(readConfig().directories, hostDirectories);
+export function listDirectories(hostDirectories: HostDirectoryEntry[], extraDirectories: readonly Directory[] = []): Directory[] { // escritorio-ia: + salas remotas
+  return buildDirectoryUnion(readConfig().directories, hostDirectories, extraDirectories); // escritorio-ia
 }
 
 /**
@@ -221,6 +224,8 @@ export interface DirectoryMessageDeps {
    *  session transcripts. Injected rather than imported so this module stays
    *  free of provider knowledge — see directorySuggestions.ts. */
   suggestions: () => string[];
+  /** escritorio-ia: remote rooms kept in every rebroadcast list. */
+  extraDirectories?: () => readonly Directory[]; // escritorio-ia
 }
 
 /**
@@ -290,6 +295,6 @@ export function handleDirectoryClientMessage(
 function broadcastDirectories(deps: DirectoryMessageDeps): void {
   deps.broadcast({
     type: 'directoriesLoaded',
-    directories: listDirectories(deps.hostDirectories()),
+    directories: listDirectories(deps.hostDirectories(), deps.extraDirectories?.()), // escritorio-ia: salas
   });
 }
