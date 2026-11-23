@@ -1,7 +1,7 @@
 // escritorio-ia: arquivo novo. Cabeçalho do chat: nome, `servidor · pasta`, selo de estado, seletores de modelo,
 // modo e esforço, barra de contexto e o botão Parar (só enquanto o agente trabalha).
-import type { AgentState, EffortLevel, HostInfo, PermissionModeId } from '@escritorio-ia/protocol';
-import { useState } from 'react';
+import { AGENT_NAME_MAX, type AgentState, type EffortLevel, type HostInfo, type PermissionModeId } from '@escritorio-ia/protocol';
+import { useRef, useState } from 'react';
 
 import { Button } from '../../components/ui/Button.js';
 import { PixelIcon } from '../../components/ui/PixelIcon.js';
@@ -151,6 +151,76 @@ function ContextBar({ usedTokens, model }: { usedTokens: number; model: string }
   );
 }
 
+const TITLE_CLASS = 'text-accent-bright text-lg overflow-hidden text-ellipsis whitespace-nowrap';
+
+/**
+ * O nome da conversa. Com o servidor conectado, um clique o troca por um campo: Enter ou sair do campo salva, Esc
+ * cancela; vazio ou igual ao atual não envia nada. O nome novo chega pelo resumo do agente (o serviço confirma).
+ */
+function ChatTitle({
+  title,
+  onRename,
+}: {
+  title: string;
+  /** Sem ela (servidor offline), o nome é só texto. */
+  onRename: ((name: string) => Promise<void>) | null;
+}) {
+  const [draft, setDraft] = useState<string | null>(null);
+  // Enter e Esc fecham o campo; o blur que pode vir junto não salva de novo.
+  const finished = useRef(false);
+
+  if (draft === null) {
+    return (
+      <span
+        className={`${TITLE_CLASS} ${onRename ? 'cursor-text hover:underline' : ''}`}
+        data-testid="chat-title"
+        title={onRename ? 'Clique para renomear' : undefined}
+        onClick={
+          onRename
+            ? () => {
+                finished.current = false;
+                setDraft(title);
+              }
+            : undefined
+        }
+      >
+        {title}
+      </span>
+    );
+  }
+
+  const finish = (save: boolean) => {
+    if (finished.current) return;
+    finished.current = true;
+    const name = draft.trim();
+    setDraft(null);
+    if (save && onRename && name !== '' && name !== title) void onRename(name).catch(() => {}); // a gaveta mostra o erro
+  };
+  return (
+    <input
+      type="text"
+      aria-label="Nome da conversa"
+      data-testid="chat-title-input"
+      autoFocus
+      maxLength={AGENT_NAME_MAX}
+      value={draft}
+      onChange={(e) => setDraft(e.target.value)}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          finish(true);
+        } else if (e.key === 'Escape') {
+          e.preventDefault();
+          e.stopPropagation(); // o Esc é do campo, não da gaveta
+          finish(false);
+        }
+      }}
+      onBlur={() => finish(true)}
+      className="min-w-0 px-4 text-lg text-text bg-bg-dark border border-border"
+    />
+  );
+}
+
 export interface ChatHeaderProps {
   title: string;
   room: string;
@@ -166,6 +236,7 @@ export interface ChatHeaderProps {
   onSetModel: (model: string) => Promise<void>;
   onSetMode: (mode: PermissionModeId) => Promise<void>;
   onSetEffort: (effort: EffortLevel | null) => Promise<void>;
+  onRename: (name: string) => Promise<void>;
   onInterrupt: () => Promise<void>;
   onClose: () => void;
 }
@@ -184,6 +255,7 @@ export function ChatHeader({
   onSetModel,
   onSetMode,
   onSetEffort,
+  onRename,
   onInterrupt,
   onClose,
 }: ChatHeaderProps) {
@@ -205,12 +277,7 @@ export function ChatHeader({
     <div className="flex flex-col gap-4 py-4 px-10 border-b border-border">
       <div className="flex items-start justify-between gap-8">
         <div className="flex flex-col min-w-0">
-          <span
-            className="text-accent-bright text-lg overflow-hidden text-ellipsis whitespace-nowrap"
-            data-testid="chat-title"
-          >
-            {title}
-          </span>
+          <ChatTitle title={title} onRename={offline ? null : onRename} />
           <span className="text-xs text-text-muted overflow-hidden text-ellipsis whitespace-nowrap">{room}</span>
         </div>
         <div className="flex items-center gap-6 shrink-0">

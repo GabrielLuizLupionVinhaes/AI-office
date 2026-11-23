@@ -143,6 +143,11 @@ describe('ipc', () => {
     expect((await ipc.handle(IPC.chatRequest, [{ hostAlias: 'vps-b', agentId: 'ag-1' }, history])).ok).toBe(true);
     expect(b.requests).toEqual([history]);
 
+    // Renaming the chat's own agent goes through too.
+    const rename: ClientRequest = { type: 'agent.rename', agentId: 'ag-1', name: 'Campanhas' };
+    expect((await ipc.handle(IPC.chatRequest, [{ hostAlias: 'vps-a', agentId: 'ag-1' }, rename])).ok).toBe(true);
+    expect(a.requests.at(-1)).toEqual(rename);
+
     // The effort of the chat's own agent goes through like the model and the mode.
     const effort: ClientRequest = { type: 'agent.setEffort', agentId: 'ag-1', effort: 'high' };
     expect((await ipc.handle(IPC.chatRequest, [{ hostAlias: 'vps-a', agentId: 'ag-1' }, effort])).ok).toBe(true);

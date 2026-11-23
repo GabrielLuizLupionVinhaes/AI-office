@@ -230,6 +230,21 @@ describe('AgentManager', () => {
     expect(manager.get(summary.agentId).summary.state).toBe('idle');
   });
 
+  it('a renamed agent tells the listeners and keeps the name after a restart', async () => {
+    const { dataDir, manager, make } = setup();
+    const created = await manager.create(input);
+    const seen: string[] = [];
+    manager.subscribe({ onEvent: () => {}, onAgent: (s) => seen.push(s.name) });
+    manager.get(created.agentId).rename('Campanhas');
+    expect(seen).toEqual(['Campanhas']);
+    expect(readSaved(dataDir)[0]).toMatchObject({ name: 'Campanhas' });
+
+    const again = make();
+    cleanups.push(() => again.shutdown());
+    again.restore();
+    expect(again.get(created.agentId).summary.name).toBe('Campanhas');
+  });
+
   it('close hides the agent from list and persists closed', async () => {
     const { dataDir, manager } = setup();
     const summary = await manager.create(input);

@@ -1,10 +1,14 @@
 import { z } from 'zod';
-import { EFFORT_LEVELS, PERMISSION_MODES } from './types.js';
+import { AGENT_NAME_MAX, EFFORT_LEVELS, PERMISSION_MODES } from './types.js';
 import type { ClientMessage } from './types.js';
 
 const str = z.string().min(1);
 const permissionMode = z.enum(PERMISSION_MODES);
 const effort = z.enum(EFFORT_LEVELS).nullable();
+// eslint-disable-next-line no-control-regex
+const agentName = z.string().trim().min(1).max(AGENT_NAME_MAX).refine((s) => !/[\u0000-\u001f\u007f]/.test(s), {
+  message: 'sem caracteres de controle',
+});
 
 const decision = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('allow'), scope: z.enum(['once', 'session', 'project']) }),
@@ -38,6 +42,7 @@ const clientRequest = z.discriminatedUnion('type', [
   z.object({ type: z.literal('agent.setModel'), agentId: str, model: str }),
   z.object({ type: z.literal('agent.setMode'), agentId: str, mode: permissionMode }),
   z.object({ type: z.literal('agent.setEffort'), agentId: str, effort }),
+  z.object({ type: z.literal('agent.rename'), agentId: str, name: agentName }),
   z.object({ type: z.literal('agent.respond'), agentId: str, requestId: str, decision }),
   z.object({
     type: z.literal('agent.history'),

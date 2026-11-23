@@ -36,6 +36,8 @@ export interface AgentChat {
   setMode(mode: PermissionModeId): Promise<void>;
   /** null volta ao padrão do modelo. */
   setEffort(effort: EffortLevel | null): Promise<void>;
+  /** O nome da conversa (1 a 60 caracteres). */
+  rename(name: string): Promise<void>;
   respond(requestId: string, decision: Decision): Promise<void>;
 }
 
@@ -253,11 +255,15 @@ export function useAgentChat(key: AgentKey | null): AgentChat {
     (effort: EffortLevel | null) => command((agentId) => ({ type: 'agent.setEffort', agentId, effort })),
     [command],
   );
+  const rename = useCallback(
+    (name: string) => command((agentId) => ({ type: 'agent.rename', agentId, name })),
+    [command],
+  );
   const respond = useCallback(
     (requestId: string, decision: Decision) =>
       command((agentId) => ({ type: 'agent.respond', agentId, requestId, decision })),
     [command],
   );
 
-  return { state, hostInfo, loadError, loadOlder, send, interrupt, setModel, setMode, setEffort, respond };
+  return { state, hostInfo, loadError, loadOlder, send, interrupt, setModel, setMode, setEffort, rename, respond };
 }

@@ -254,6 +254,32 @@ describe('Agent', () => {
     expect(events().filter((e) => e.type === 'settings')).toHaveLength(1);
   });
 
+  it('rename changes the name in the summary and the saved record, without touching the process', async () => {
+    const { fake, agent, saved, events } = setup();
+    agent.send('oi');
+    await until(stateIs(agent, 'idle'), 'fim do turno');
+    const before = events().length;
+
+    agent.rename('Campanhas');
+    expect(agent.summary.name).toBe('Campanhas');
+    expect(saved.at(-1)).toMatchObject({ name: 'Campanhas' });
+    expect(events()).toHaveLength(before); // nothing in the chat history
+    expect(fake.queries).toHaveLength(1); // the live session goes on
+    expect(fake.queries[0]!.calls.close).toBe(0);
+  });
+
+  it('rename refuses an empty, too long or multi-line name and a closed agent', async () => {
+    const { agent } = setup();
+    for (const bad of ['', '   ', 'x'.repeat(61), 'duas\nlinhas']) {
+      expect(() => agent.rename(bad), JSON.stringify(bad)).toThrow(ServiceError);
+    }
+    expect(agent.summary.name).toBe('Agente 1');
+    agent.rename('  Com espaços  ');
+    expect(agent.summary.name).toBe('Com espaços');
+    await agent.close();
+    expect(() => agent.rename('Depois')).toThrow(/fechado/);
+  });
+
   it('setModel and setMode reach the live query and emit settings', async () => {
     const { fake, agent, events, saved } = setup();
     await agent.setModel('opus'); // sem processo: só grava e emite

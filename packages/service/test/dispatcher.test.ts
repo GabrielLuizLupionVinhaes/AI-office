@@ -64,6 +64,9 @@ describe('dispatcher', () => {
     expect(fake.queries[0]!.calls.setModel).toEqual(['sonnet']);
     expect(await dispatch({ type: 'agent.setMode', agentId, mode: 'plan' })).toEqual({});
     expect(fake.queries[0]!.calls.setPermissionMode).toEqual(['plan']);
+    expect(await dispatch({ type: 'agent.rename', agentId, name: 'Campanhas' })).toEqual({});
+    expect(manager.get(agentId).summary.name).toBe('Campanhas');
+    expect(manager.list().map((a) => a.name)).toEqual(['Campanhas']);
     expect(await dispatch({ type: 'agent.setEffort', agentId, effort: 'high' })).toEqual({});
     expect(fake.queries[0]!.calls.applyFlagSettings).toEqual([{ effortLevel: 'high' }]);
     expect(manager.get(agentId).summary.effort).toBe('high');

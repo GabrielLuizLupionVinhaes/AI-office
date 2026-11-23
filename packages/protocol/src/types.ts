@@ -4,6 +4,8 @@ export type PermissionModeId = (typeof PERMISSION_MODES)[number];
 /** Os níveis de esforço do Claude Code (`/effort`), do menor ao maior. */
 export const EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
 export type EffortLevel = (typeof EFFORT_LEVELS)[number];
+/** O nome de uma conversa (agente): de 1 a 60 caracteres, sem espaços nas pontas nem caracteres de controle. */
+export const AGENT_NAME_MAX = 60;
 export type AgentState = 'idle' | 'working' | 'waiting' | 'sleeping' | 'error' | 'closed';
 export type RequestKind = 'permission' | 'question' | 'plan';
 
@@ -73,6 +75,7 @@ export type ClientRequest =
   | { type: 'agent.setMode'; agentId: string; mode: PermissionModeId }
   /** null volta ao padrão do modelo. */
   | { type: 'agent.setEffort'; agentId: string; effort: EffortLevel | null }
+  | { type: 'agent.rename'; agentId: string; name: string }
   | { type: 'agent.respond'; agentId: string; requestId: string; decision: Decision }
   | { type: 'agent.history'; agentId: string; beforeSeq: number | null; limit: number }
   | { type: 'agent.close'; agentId: string };
@@ -99,6 +102,7 @@ export interface RequestResultMap {
   'agent.setModel': Record<string, never>;
   'agent.setMode': Record<string, never>;
   'agent.setEffort': Record<string, never>;
+  'agent.rename': Record<string, never>;
   'agent.respond': Record<string, never>;
   'agent.history': { events: EventEnvelope[]; hasMore: boolean };
   'agent.close': Record<string, never>;

@@ -77,7 +77,8 @@ const DEFAULT_AGENT_NAME = 'Um agente';
 
 /** Pedidos de um agente que o chat pode fazer (o `agentId` tem de ser o da chave). */
 const AGENT_REQUESTS = new Set<ClientRequest['type']>([
-  'agent.send', 'agent.interrupt', 'agent.setModel', 'agent.setMode', 'agent.setEffort', 'agent.respond', 'agent.history',
+  'agent.send', 'agent.interrupt', 'agent.setModel', 'agent.setMode', 'agent.setEffort', 'agent.rename', 'agent.respond',
+  'agent.history',
 ]);
 /** Pedidos do servidor, sem agente, que o chat também usa (a lista de modelos). */
 const HOST_REQUESTS = new Set<ClientRequest['type']>(['host.info']);

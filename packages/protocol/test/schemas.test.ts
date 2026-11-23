@@ -64,6 +64,17 @@ describe('parseClientMessage', () => {
     expect(parseClientMessage(req({ ...base, effort: 'ultra' })).ok).toBe(false);
   });
 
+  it('agent.rename takes a 1..60 character name, trimmed, without control characters', () => {
+    const mk = (name: unknown) => parseClientMessage(req({ type: 'agent.rename', agentId: 'a', name }));
+    expect(mk('Campanhas').ok).toBe(true);
+    expect(mk('x'.repeat(60)).ok).toBe(true);
+    const trimmed = mk('  Campanhas  ');
+    expect(trimmed.ok && trimmed.value.type === 'request' && trimmed.value.request).toMatchObject({ name: 'Campanhas' });
+    for (const bad of ['', '   ', 'x'.repeat(61), 'linha\nquebrada', 'tab\there', 42, undefined]) {
+      expect(mk(bad).ok, JSON.stringify(bad)).toBe(false);
+    }
+  });
+
   it('rejects history limit above 500', () => {
     const r = parseClientMessage(req({ type: 'agent.history', agentId: 'a', beforeSeq: null, limit: 501 }));
     expect(r.ok).toBe(false);
@@ -75,9 +86,10 @@ describe('RequestResultMap', () => {
     const keys = {
       'host.info': true, 'fs.listDirs': true, 'sessions.list': true, 'agent.list': true, 'agent.create': true,
       'agent.send': true, 'agent.interrupt': true, 'agent.setModel': true, 'agent.setMode': true,
-      'agent.setEffort': true, 'agent.respond': true, 'agent.history': true, 'agent.close': true,
+      'agent.setEffort': true, 'agent.rename': true, 'agent.respond': true, 'agent.history': true,
+      'agent.close': true,
     } satisfies Record<ClientRequest['type'], true>;
     const same: Record<keyof RequestResultMap, true> = keys;
-    expect(Object.keys(same)).toHaveLength(13);
+    expect(Object.keys(same)).toHaveLength(14);
   });
 });

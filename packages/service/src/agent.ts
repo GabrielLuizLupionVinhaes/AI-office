@@ -1,5 +1,8 @@
 import type { PermissionResult, Query, SDKMessage } from '@anthropic-ai/claude-agent-sdk';
-import type { AgentEvent, AgentState, AgentSummary, Decision, EffortLevel, PermissionModeId } from '@escritorio-ia/protocol';
+import {
+  AGENT_NAME_MAX, type AgentEvent, type AgentState, type AgentSummary, type Decision, type EffortLevel,
+  type PermissionModeId,
+} from '@escritorio-ia/protocol';
 import { ServiceError } from './errors.js';
 import type { EventLog } from './eventLog.js';
 import { createInputQueue, type InputQueue } from './inputQueue.js';
@@ -123,6 +126,18 @@ export class Agent {
   async setEffort(effort: EffortLevel | null): Promise<void> {
     this.record.effort = effort;
     await this.applySettings(this.run?.query.applyFlagSettings({ effortLevel: effort }));
+  }
+
+  /** O nome da conversa (o que o escritório e o chat mostram). Só o registro muda: a sessão do SDK segue igual. */
+  rename(name: string): void {
+    if (this.record.closed) throw new ServiceError('invalid_state', 'O agente foi fechado.');
+    const trimmed = name.trim();
+    // eslint-disable-next-line no-control-regex
+    if (trimmed === '' || trimmed.length > AGENT_NAME_MAX || /[\u0000-\u001f\u007f]/.test(trimmed)) {
+      throw new ServiceError('bad_request', `O nome precisa ter de 1 a ${AGENT_NAME_MAX} caracteres, numa linha só.`);
+    }
+    this.record.name = trimmed;
+    this.onChange(this);
   }
 
   respond(requestId: string, decision: Decision): { ok: true } | { ok: false; error: string } {

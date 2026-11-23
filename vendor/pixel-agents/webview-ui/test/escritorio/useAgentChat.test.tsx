@@ -230,6 +230,7 @@ describe('useAgentChat', () => {
       await result.current.setMode('acceptEdits');
       await result.current.setEffort('high');
       await result.current.setEffort(null);
+      await result.current.rename('Campanhas');
       await result.current.respond('r1', { kind: 'allow', scope: 'session' });
     });
     const sent = fake.request.mock.calls
@@ -242,6 +243,7 @@ describe('useAgentChat', () => {
       [KEY, { type: 'agent.setMode', agentId: 'a1', mode: 'acceptEdits' }],
       [KEY, { type: 'agent.setEffort', agentId: 'a1', effort: 'high' }],
       [KEY, { type: 'agent.setEffort', agentId: 'a1', effort: null }],
+      [KEY, { type: 'agent.rename', agentId: 'a1', name: 'Campanhas' }],
       [KEY, { type: 'agent.respond', agentId: 'a1', requestId: 'r1', decision: { kind: 'allow', scope: 'session' } }],
     ]);
   });

@@ -144,6 +144,61 @@ describe('ChatDrawer', () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
+  it('clicking the title renames the conversation', async () => {
+    const fake = fakeApi();
+    window.escritorio = fake.api;
+    renderDrawer();
+    fireEvent.click(screen.getByTestId('chat-title'));
+    const input = screen.getByRole('textbox', { name: 'Nome da conversa' }) as HTMLInputElement;
+    expect(input.value).toBe('app #1');
+    expect(input.maxLength).toBe(60);
+    fireEvent.change(input, { target: { value: '  Campanhas  ' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() =>
+      expect(fake.calls('agent.rename')).toEqual([{ type: 'agent.rename', agentId: 'a1', name: 'Campanhas' }]),
+    );
+    expect(screen.queryByRole('textbox', { name: 'Nome da conversa' })).toBeNull();
+  });
+
+  it('Esc cancels the rename, and an empty or unchanged name sends nothing', async () => {
+    const fake = fakeApi();
+    window.escritorio = fake.api;
+    renderDrawer();
+    const edit = () => screen.getByRole('textbox', { name: 'Nome da conversa' }) as HTMLInputElement;
+
+    fireEvent.click(screen.getByTestId('chat-title'));
+    fireEvent.change(edit(), { target: { value: 'Outro' } });
+    fireEvent.keyDown(edit(), { key: 'Escape' });
+    expect(screen.queryByRole('textbox', { name: 'Nome da conversa' })).toBeNull();
+    expect(screen.getByTestId('chat-title').textContent).toBe('app #1');
+
+    fireEvent.click(screen.getByTestId('chat-title'));
+    fireEvent.change(edit(), { target: { value: '   ' } });
+    fireEvent.keyDown(edit(), { key: 'Enter' });
+    fireEvent.click(screen.getByTestId('chat-title'));
+    fireEvent.blur(edit()); // unchanged
+    await new Promise((r) => setTimeout(r, 0));
+    expect(fake.calls('agent.rename')).toEqual([]);
+  });
+
+  it('leaving the name field saves it', async () => {
+    const fake = fakeApi();
+    window.escritorio = fake.api;
+    renderDrawer();
+    fireEvent.click(screen.getByTestId('chat-title'));
+    const input = screen.getByRole('textbox', { name: 'Nome da conversa' });
+    fireEvent.change(input, { target: { value: 'Relatórios' } });
+    fireEvent.blur(input);
+    await waitFor(() => expect(fake.calls('agent.rename')).toEqual([expect.objectContaining({ name: 'Relatórios' })]));
+  });
+
+  it('an offline server cannot rename', () => {
+    window.escritorio = fakeApi().api;
+    renderDrawer({ offline: true });
+    fireEvent.click(screen.getByTestId('chat-title'));
+    expect(screen.queryByRole('textbox', { name: 'Nome da conversa' })).toBeNull();
+  });
+
   it('sends on Enter and inserts a newline on Shift+Enter', async () => {
     const fake = fakeApi();
     window.escritorio = fake.api;

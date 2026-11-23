@@ -54,7 +54,7 @@ export function ChatDrawer({
   const chat = useAgentChat(agentKey);
   const { state } = chat;
 
-  // A falha do último comando (envio, Parar, modelo, modo, esforço), só para o agente de que veio.
+  // A falha do último comando (envio, Parar, modelo, modo, esforço, nome), só para o agente de que veio.
   const keyId = agentKey ? `${agentKey.hostAlias}/${agentKey.agentId}` : null;
   const [failure, setFailure] = useState<{ id: string | null; message: string } | null>(null);
   const error = failure && failure.id === keyId ? failure.message : null;
@@ -112,6 +112,7 @@ export function ChatDrawer({
             onSetModel={(model) => run(() => chat.setModel(model))}
             onSetMode={(mode) => run(() => chat.setMode(mode))}
             onSetEffort={(effort) => run(() => chat.setEffort(effort))}
+            onRename={(name) => run(() => chat.rename(name))}
             onInterrupt={() => run(() => chat.interrupt())}
             onClose={onClose}
           />
