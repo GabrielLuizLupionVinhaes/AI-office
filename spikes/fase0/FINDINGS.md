@@ -28,3 +28,27 @@
 - Envio do pacote: `tar.exe` do Windows (bsdtar) com `--format=ustar`, pelo stdin do ssh. O `tar` do Git (GNU/MSYS)
   não serve porque interpreta `C:` em `-C` como host remoto.
 - Em `/root` só apareceu `.escritorio-ia`.
+
+## Task 3 — primeira conversa pelo SDK
+
+- **Login reaproveitado:** `system/init.apiKeySource = "none"` e nenhuma `ANTHROPIC_API_KEY` no ambiente → usa o login
+  da assinatura que já está em `~/.claude/` no servidor. `accountInfo()` tem os campos
+  `email, organization, subscriptionType, apiProvider`; `subscriptionType = "Claude Ultra"` (e-mail não registrado).
+- **`settingSources`:** com `['user','project','local']` o CLAUDE.md da pasta é seguido (resposta terminou em BANANA);
+  com `[]` não é. O tipo do SDK documenta que **omitir** carrega todas as fontes (igual à CLI). Com as fontes do usuário:
+  33 servidores MCP (plugins/conectores da conta, a maioria `needs-auth`/`failed`), 108 comandos `/`, 67 skills,
+  10 plugins; sem elas: 1 MCP (conector da conta), 55 comandos, 19 skills, 4 plugins. → o app deve carregar todas as
+  fontes para se comportar como o VS Code.
+- **Modelos (`supportedModels()`):** `default` (Default recommended), `opus` (Opus 5.5), `fable` (Fable 5.2),
+  `sonnet` (Sonnet 5.5), `haiku` (Haiku 5.5) + ids completos de versões anteriores (Fable 5.1, Haiku 4.5, Sonnet 5,
+  Opus 5, Fable 5, Opus 4.8/4.7/4.6, Sonnet 4.6). `supportsAutoMode: true` em quase todos (não no Haiku 4.5).
+  `model: 'haiku'` virou `claude-haiku-5-5` no init.
+- **Streaming:** `includePartialMessages: true` → mensagens `stream_event` (chaves `type, event, session_id,
+  parent_tool_use_id, uuid, ttft_ms, thinking_display, api_message_id`); deltas de texto em
+  `event.type === 'content_block_delta' && event.delta.type === 'text_delta'` (5–6 deltas numa frase curta).
+- **Outras mensagens vistas:** `system/status`, `system/api_retry`, `system/commands_changed`, `rate_limit_event`.
+- **`assistant`:** chaves `type, message, parent_tool_use_id, session_id, uuid, timestamp, request_id`;
+  `message.model` traz o id real do modelo.
+- **`result`:** `subtype: "success"`, `duration_ms` (~0,9–1,7 s), `usage` (com cache), `total_cost_usd` (estimativa,
+  mesmo na assinatura), `modelUsage`, `permission_denials`, `num_turns`, `credential_expires_at`, `queued_turn_count`.
+- Tempo até o `init`: ~0,9 s; primeira conversa completa em ~2,4 s.
