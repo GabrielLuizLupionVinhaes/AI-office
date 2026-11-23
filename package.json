@@ -2,7 +2,7 @@
   "name": "escritorio-ia",
   "private": true,
   "type": "module",
-  "workspaces": ["packages/*"],
+  "workspaces": ["packages/*", "vendor/pixel-agents/server", "vendor/pixel-agents/webview-ui"],
   "scripts": {
     "test": "vitest run",
     "typecheck": "tsc -p packages/protocol && tsc -p packages/service && tsc -p packages/connection"
