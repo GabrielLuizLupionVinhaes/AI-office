@@ -44,7 +44,15 @@ export class RequestBroker {
     };
     return new Promise<PermissionResultLike>((resolve) => {
       const { signal } = options;
-      const onAbort = (): void => entry.settle(CANCELLED, 'cancelled');
+      const onAbort = (): void => {
+        // Chamado pelo AbortSignal (ex.: a query sendo fechada): um erro que escapasse daqui viraria
+        // uncaughtException e derrubaria o serviço. O pedido já está resolvido; só o registro falhou.
+        try {
+          entry.settle(CANCELLED, 'cancelled');
+        } catch (error) {
+          console.error(`[pedidos] falha ao registrar o cancelamento do pedido ${requestId}:`, error);
+        }
+      };
       const entry: Entry = {
         request, suggestions,
         settle: (result, outcome) => {

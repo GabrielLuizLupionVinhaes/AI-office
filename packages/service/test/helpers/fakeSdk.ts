@@ -27,6 +27,8 @@ export interface FakeTurn {
 export interface FakeQuery extends Query {
   options: Options;
   calls: { interrupt: number; setModel: string[]; setPermissionMode: string[]; close: number };
+  /** A entrada (prompt) acabou; como o CLI, a query só lê a entrada seguinte depois do turno em andamento. */
+  inputEnded: boolean;
   /** Faz o iterador de mensagens lançar `error`, como numa queda do processo. */
   crash(error: Error): void;
   /** Emite uma mensagem fora de um turno (ex.: a sessão acordada por uma tarefa em segundo plano). */
@@ -119,6 +121,7 @@ function textOf(msg: SDKUserMessage): string {
 
 class FakeQueryImpl {
   readonly calls = { interrupt: 0, setModel: [] as string[], setPermissionMode: [] as string[], close: 0 };
+  inputEnded = false;
   private readonly buffered: SDKMessage[] = [];
   private readonly readers: Reader[] = [];
   private ended = false;
@@ -227,6 +230,7 @@ class FakeQueryImpl {
       let next = input.next();
       for (;;) {
         const item = await next;
+        if (item.done) this.inputEnded = true;
         if (item.done || this.ended) break;
         if (first) {
           first = false;

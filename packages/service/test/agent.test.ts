@@ -17,6 +17,7 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0)) await cleanup();
   vi.useRealTimers();
   vi.unstubAllEnvs();
+  vi.restoreAllMocks();
 });
 
 function setup(opts: { record?: Partial<AgentRecord>; isRoot?: boolean } = {}) {
@@ -441,6 +442,29 @@ describe('Agent', () => {
     expect(fake.queries[1]!.options.resume).toBe('fake-session-1');
     expect(fake.queries[1]!.options.forkSession).toBeFalsy();
     await until(stateIs(agent, 'idle'), 'turno retomado');
+  });
+
+  it('stopping closes the process even when the log cannot be written', async () => {
+    const { fake, agent, log } = setup();
+    const reported = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    fake.onTurn(async (turn) => {
+      await turn.ask('Bash', { command: 'ls' }, { requestId: 'r1' });
+    });
+    agent.send('oi');
+    await until(stateIs(agent, 'waiting'), 'pedido de permissão');
+    const query = fake.queries[0]!;
+    vi.spyOn(log, 'append').mockImplementation(() => {
+      throw Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC' });
+    });
+
+    await expect(agent.close()).rejects.toThrow('ENOSPC');
+
+    expect(query.calls.close).toBe(1); // o CLI (root) não fica vivo e sem dono
+    await until(() => query.inputEnded, 'fim da entrada');
+    expect(agent.record.closed).toBe(true);
+    expect(agent.summary).toMatchObject({ state: 'closed', pending: [] });
+    // O cancelamento que o fechamento da query dispara não vira uncaughtException: só é relatado.
+    expect(reported).toHaveBeenCalledWith(expect.stringContaining('r1'), expect.objectContaining({ code: 'ENOSPC' }));
   });
 
   it('close ends the query and marks the record closed', async () => {

@@ -234,7 +234,8 @@ export class Agent {
 
   /**
    * Encerra o processo atual (se houver) e deixa o agente em `rest`; pedidos pendentes viram `cancelled`.
-   * Atividade e repouso mudam antes do cancelamento, para não registrar um `working` passageiro.
+   * Atividade e repouso mudam antes do cancelamento, para não registrar um `working` passageiro. O processo
+   * fecha antes de qualquer gravação: um log que falha (disco cheio, E/S) não pode deixar o CLI vivo e sem dono.
    */
   private stop(rest: RestState, notice?: AgentEvent): Run | null {
     const run = this.run;
@@ -242,13 +243,16 @@ export class Agent {
     this.clearIdleTimer();
     this.busy = false;
     this.rest = rest;
-    if (notice) this.log.append(notice);
-    this.broker.cancelAll();
     if (run) {
       run.input.end();
       run.query.close();
     }
-    this.syncState(true);
+    try {
+      if (notice) this.log.append(notice);
+      this.broker.cancelAll();
+    } finally {
+      this.syncState(true);
+    }
     return run;
   }
 
