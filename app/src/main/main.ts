@@ -1,6 +1,7 @@
 // O processo principal do app (bundle CJS em dist/main.cjs). Só a ligação com o Electron fica aqui: a ordem de
 // subida está em boot.ts, a API da página em ipc.ts, os avisos em notifications.ts e as regras de navegação em
 // navigation.ts, todos testados sem Electron.
+import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
@@ -44,8 +45,14 @@ function log(message: string, error?: unknown): void {
   console.error(redact(`[escritorio] ${message}${detail ? `: ${detail}` : ''}`));
 }
 
+/** O launcher do portátil não repassa o stdout: com ESCRITORIO_SMOKE_FILE as linhas também vão para esse arquivo. */
 function smokeLine(line: string): void {
-  process.stdout.write(`${redact(line)}\n`);
+  const text = `${redact(line)}\n`;
+  process.stdout.write(text);
+  const file = process.env.ESCRITORIO_SMOKE_FILE;
+  if (file) {
+    try { fs.appendFileSync(file, text); } catch { /* só diagnóstico */ }
+  }
 }
 
 const electronCipher: Cipher = {
@@ -243,6 +250,7 @@ function watchSmoke(window: BrowserWindow, officeOrigin: string): void {
     setTimeout(() => {
       contents.executeJavaScript(PROBE, true).then(
         (result: ProbeResult) => {
+          smokeLine(`SMOKE_HOSTS ${result.hosts ?? 0}`);
           smokeLine(`SMOKE_PROBE ${JSON.stringify({ ...result, title: window.getTitle(), visible: window.isVisible() })}`);
           const problems = [...result.problems];
           if (window.isVisible()) problems.push('a janela ficou visível');

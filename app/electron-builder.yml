@@ -1,0 +1,28 @@
+# Empacotamento portátil do Escritório de IAs (um único .exe para Windows x64).
+#   npm run dist -w @escritorio-ia/app   ->   app/release/Escritorio de IAs <versão>.exe
+appId: br.escritorio-ia.app
+productName: Escritorio de IAs
+directories:
+  output: release
+  buildResources: build
+# Só o resultado do build. main.cjs já traz ws, fastify, @fastify/*, pngjs etc., então nenhum node_modules entra
+# (@lydell/node-pty e node-pty ficam de fora: o terminal local é desligado no app).
+files:
+  - package.json
+  - dist/main.cjs
+  - dist/preload.cjs
+  - dist/office/**
+  - dist/service/**
+  - "!**/node_modules/**"
+# O RunAsNode do Electron continua LIGADO (Ruling P3-R5): o auxiliar de senha roda o próprio executável com
+# ELECTRON_RUN_AS_NODE=1. Nenhuma configuração de fuses aqui.
+asar: true
+npmRebuild: false
+win:
+  target:
+    - target: portable
+      arch: x64
+  # Sem assinatura de código (sem certificado): o SmartScreen pode avisar na primeira execução.
+  signAndEditExecutable: false
+portable:
+  artifactName: "${productName} ${version}.${ext}"
