@@ -48,12 +48,22 @@ async function deploy() {
   return show(install);
 }
 
-// Lê o pid do server.json com o node privado do servidor e envia SIGTERM (o serviço faz stop() e sai).
-const STOP_SCRIPT =
-  'f=~/.escritorio-ia/service/server.json; if [ -f "$f" ]; then ' +
-  `pid=$(${NODE_PATH_PREFIX} node -e "process.stdout.write(String(JSON.parse(require('fs').readFileSync(process.argv[1],'utf8')).pid))" "$f") && ` +
-  'kill "$pid" && echo "SIGTERM enviado ao pid $pid"; ' +
-  'else echo "server.json não existe: o serviço não está rodando"; fi';
+// Lê o pid do server.json e só envia SIGTERM se o processo estiver vivo E for o serviço (service.mjs em
+// /proc/<pid>/cmdline); depois espera até 10 s a saída. pid morto ou de outro programa: remove o server.json velho.
+const STOP_SCRIPT = [
+  'f=~/.escritorio-ia/service/server.json',
+  'if [ ! -f "$f" ]; then echo "server.json não existe: o serviço não está rodando"; exit 0; fi',
+  `pid=$(${NODE_PATH_PREFIX} node -e "process.stdout.write(String(JSON.parse(require('fs').readFileSync(process.argv[1],'utf8')).pid))" "$f")`,
+  'case "$pid" in ""|*[!0-9]*) rm -f "$f"; echo "server.json inválido; removido"; exit 0;; esac',
+  'if kill -0 "$pid" 2>/dev/null && tr "\\0" " " < "/proc/$pid/cmdline" 2>/dev/null | grep -q "service.mjs"; then',
+  '  kill "$pid"',
+  '  i=0; while kill -0 "$pid" 2>/dev/null && [ $i -lt 100 ]; do sleep 0.1; i=$((i+1)); done',
+  '  if kill -0 "$pid" 2>/dev/null; then echo "o serviço (pid $pid) não encerrou em 10 s"; exit 1; fi',
+  '  echo "serviço encerrado (pid $pid)"',
+  'else',
+  '  rm -f "$f"; echo "o pid $pid não está vivo ou não é o serviço; server.json antigo removido"',
+  'fi',
+].join('\n');
 
 const remote = {
   start: () =>

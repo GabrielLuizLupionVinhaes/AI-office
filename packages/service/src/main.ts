@@ -44,13 +44,23 @@ function readRunningPid(file: string): number | null {
   return pidAlive(pid) ? (pid as number) : null;
 }
 
-function sdkVersion(): string {
+/** Versão instalada do SDK: o pacote não exporta o package.json, então sobe da entrada principal até ele. */
+export function sdkVersion(): string {
+  const require = createRequire(import.meta.url);
   try {
-    const require = createRequire(import.meta.url);
-    return (require('@anthropic-ai/claude-agent-sdk/package.json') as { version: string }).version;
-  } catch {
-    return 'desconhecida';
-  }
+    let dir = path.dirname(require.resolve('@anthropic-ai/claude-agent-sdk'));
+    for (;;) {
+      const file = path.join(dir, 'package.json');
+      if (fs.existsSync(file)) {
+        const pkg = JSON.parse(fs.readFileSync(file, 'utf8')) as { name?: string; version?: string };
+        if (pkg.name === '@anthropic-ai/claude-agent-sdk' && pkg.version) return pkg.version;
+      }
+      const parent = path.dirname(dir);
+      if (parent === dir) break;
+      dir = parent;
+    }
+  } catch { /* cai no valor padrão abaixo */ }
+  return 'desconhecida';
 }
 
 export async function runService(opts: RunServiceOptions): Promise<{ port: number; stop(): Promise<void> }> {

@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { writeJsonAtomic } from '../src/files.js';
-import { AlreadyRunningError, runService } from '../src/main.js';
+import { AlreadyRunningError, runService, sdkVersion } from '../src/main.js';
 import { createFakeSdk } from './helpers/fakeSdk.js';
 
 const tmpDirs: string[] = [];
@@ -97,5 +97,11 @@ describe('runService', () => {
     expect(fs.existsSync(file)).toBe(true);
     await service.stop();
     expect(fs.existsSync(file)).toBe(false);
+  });
+});
+
+describe('sdkVersion', () => {
+  it('returns the installed SDK version, not the fallback', () => {
+    expect(sdkVersion()).toBe('0.3.330');
   });
 });
