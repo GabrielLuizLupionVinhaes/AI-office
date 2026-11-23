@@ -1,4 +1,4 @@
-import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk';
+import type { SDKMessage, SDKResultError } from '@anthropic-ai/claude-agent-sdk';
 
 // Builders de mensagens no formato observado do SDK 0.3.330 (spikes/fase0/FINDINGS.md).
 const asMsg = (m: unknown): SDKMessage => m as unknown as SDKMessage;
@@ -35,7 +35,7 @@ export function sdkToolResult(toolUseId: string, content: unknown, isError = fal
   });
 }
 
-export function sdkResult(subtype: 'success' | 'error_during_execution', result?: string): SDKMessage {
+export function sdkResult(subtype: 'success' | SDKResultError['subtype'], result?: string): SDKMessage {
   const isError = subtype !== 'success';
   return asMsg({
     type: 'result', subtype, is_error: isError, duration_ms: 1200, total_cost_usd: 0.01, num_turns: 1,
