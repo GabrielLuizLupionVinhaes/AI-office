@@ -42,6 +42,7 @@ function setup(opts: { library?: MusicLibrary; radioPlaying?: boolean; stored?: 
   const store = new Map<string, string>();
   if (opts.stored) store.set('escritorio.myMusic.active', opts.stored);
   let radioPlaying = opts.radioPlaying ?? false;
+  const hiddenFns = new Set<() => void>();
   const api = {
     get: vi.fn(async () => library),
     chooseFolder: vi.fn(async () => {
@@ -64,6 +65,10 @@ function setup(opts: { library?: MusicLibrary; radioPlaying?: boolean; stored?: 
       radioPlaying = false;
       return was;
     },
+    onRadioHidden: (fn) => {
+      hiddenFns.add(fn);
+      return () => hiddenFns.delete(fn);
+    },
   };
   const music = createMyMusic(deps);
   return {
@@ -72,6 +77,9 @@ function setup(opts: { library?: MusicLibrary; radioPlaying?: boolean; stored?: 
     setVolume(v: number) {
       volume = v;
       for (const fn of volumeFns) fn(v);
+    },
+    hidePlayer() {
+      for (const fn of hiddenFns) fn();
     },
   };
 }
@@ -170,6 +178,51 @@ describe('Minhas músicas', () => {
     expect(t.audio.paused).toBe(true);
     expect(t.music.getState()).toMatchObject({ active: false, playing: false });
     expect(t.store.get('escritorio.myMusic.active')).toBe('0');
+  });
+
+  it('hiding the player (from anywhere) pauses the station', async () => {
+    const t = setup();
+    await t.music.activate();
+    await t.music.toggle();
+    expect(t.music.getState().playing).toBe(true);
+    t.hidePlayer();
+    expect(t.music.getState().playing).toBe(false);
+    expect(t.audio.paused).toBe(true);
+  });
+
+  it('a station chosen on the previous run reads its folder right away', async () => {
+    const t = setup({ stored: '1' });
+    expect(t.api.get).toHaveBeenCalledTimes(1);
+    await flush();
+    expect(t.music.getState().library).toEqual(lib(3));
+    expect(t.music.getState().playing).toBe(false); // nothing plays by itself
+  });
+
+  it('leaving the station while its folder is still loading does not start it afterwards', async () => {
+    const t = setup({ radioPlaying: true });
+    const activating = t.music.activate();
+    t.music.deactivate(); // a synth mood clicked before music:get answered
+    await activating;
+    expect(t.music.getState()).toMatchObject({ active: false, playing: false });
+    expect(t.audio.src).toBe('');
+  });
+
+  it('pausing right after resuming does not skip the track', async () => {
+    const t = setup();
+    await t.music.activate();
+    await t.music.toggle();
+    const first = t.audio.src;
+    const current = t.music.getState().current;
+    await t.music.toggle(); // pause
+    let reject: (e: Error) => void = () => {};
+    t.audio.play = () => new Promise<void>((_, r) => { reject = r; });
+    await t.music.toggle(); // resume (play pending)
+    await t.music.toggle(); // pause again: the pending play is aborted
+    reject(new Error('AbortError'));
+    await flush();
+    expect(t.audio.src).toBe(first);
+    expect(t.music.getState().current).toEqual(current); // the same track waits for Play
+    expect(t.music.getState().error).toBeNull();
   });
 
   it('outside the app there is no library to load', async () => {

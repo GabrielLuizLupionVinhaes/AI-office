@@ -224,7 +224,7 @@ const ADVENTURE_PLACES = [
   'Planalto Sereno',
 ];
 const PLATFORM_PLACES = ['Ilha', 'Nuvens', 'Castelo Flutuante', 'Colinas', 'Mina', 'Fortaleza', 'Jardim', 'Lagoa'];
-const RACING_WORDS = ['Volta Final', 'Largada', 'Reta Oposta', 'Pole Position', 'Bandeira Quadriculada', 'Pit Stop'];
+const RACING_WORDS = ['Volta Final', 'Largada', 'Reta Oposta', 'Primeira Fila', 'Bandeira Quadriculada', 'Pit Stop'];
 const SPEED_WORDS = ['Velocidade Máxima', 'Turbo', 'Looping', 'Rota Expressa', 'Rampa', 'Impulso'];
 
 const letter = (r: Rng) => String.fromCharCode(65 + r.int(0, 25));
@@ -293,7 +293,7 @@ const NAME_PATTERNS: Record<MoodKey, Array<[(r: Rng) => string, number]>> = {
     [(r) => `Masmorra ${r.int(1, 9)}`, 1],
   ],
   platform: [
-    [(r) => `Mundo ${r.int(1, 8)}-${r.int(1, 4)}`, 2],
+    [(r) => `Fase ${r.int(1, 32)}`, 2],
     [(r) => `${r.pick(PLATFORM_PLACES)} de ${r.pick(STARS)}`, 3],
     [(r) => `Fase Bônus ${letter(r)}`, 1],
   ],

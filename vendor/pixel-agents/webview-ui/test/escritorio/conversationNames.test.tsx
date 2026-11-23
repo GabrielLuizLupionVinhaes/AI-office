@@ -83,12 +83,12 @@ describe('nameTagText / ConversationNameTag', () => {
     expect(nameTagText(long).endsWith('…')).toBe(true);
   });
 
-  it('draws the tag above the head with the full name as a tooltip', () => {
+  it('draws the tag above the head (the full name is in the hover panel)', () => {
     const name = 'Uma conversa com um nome realmente comprido demais';
     const { getByTestId } = render(<ConversationNameTag name={name} left={100} bottom={50} />);
     const tag = getByTestId('agent-name-tag');
     expect(tag.textContent).toBe(nameTagText(name));
-    expect(tag.getAttribute('title')).toBe(name);
+    expect(tag.getAttribute('title')).toBeNull();
     expect(tag.style.left).toBe('100px');
     expect(tag.style.top).toBe('50px');
   });

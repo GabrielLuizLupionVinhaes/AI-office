@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from 'react';
 import { OVERLAY_LABEL_Z_INDEX } from '../constants.js';
 import type { AgentKey } from './api.js';
 
-/** Quantos caracteres a plaquinha mostra antes do "…" (o nome inteiro fica na dica). */
+/** Quantos caracteres a plaquinha mostra antes do "…" (o nome inteiro aparece no painel, com o mouse em cima). */
 export const NAME_TAG_MAX = 24;
 
 export function nameTagText(name: string): string {
@@ -79,7 +79,6 @@ export function ConversationNameTag({ name, left, bottom }: { name: string; left
       className="absolute -translate-x-1/2 -translate-y-full pixel-panel border-border px-6 pt-1 pb-2 whitespace-nowrap pointer-events-none"
       style={{ left, top: bottom, zIndex: OVERLAY_LABEL_Z_INDEX, opacity: 0.9, fontSize: '18px', lineHeight: 1 }}
       data-testid="agent-name-tag"
-      title={name}
     >
       {nameTagText(name)}
     </div>

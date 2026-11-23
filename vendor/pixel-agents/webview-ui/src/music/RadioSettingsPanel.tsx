@@ -108,13 +108,7 @@ export function RadioSettingsPanel({ mood, code }: { mood: MoodSetting; code: st
 
       <div className="flex items-center justify-between gap-8 mt-4">
         <span className="text-2xs text-text-muted leading-tight">Bring it back from Settings.</span>
-        <Button
-          size="sm"
-          onClick={() => {
-            myMusic.pause(); // escritorio-ia: sem o player, nada tocando
-            officeRadio.setHidden(true);
-          }}
-        >
+        <Button size="sm" onClick={() => officeRadio.setHidden(true)}>
           Hide player
         </Button>
       </div>

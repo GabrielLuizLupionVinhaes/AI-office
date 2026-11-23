@@ -65,6 +65,9 @@ export function chatErrorText(error: unknown): string {
 
 const hostInfoCache = new Map<string, Promise<HostInfo>>();
 
+export const RENAME_NOT_SUPPORTED =
+  'Este servidor ainda não sabe renomear: o serviço dele é atualizado na próxima conexão sem agentes trabalhando.';
+
 /** Para os testes (e um servidor atualizado): esquece as informações dos servidores. */
 export function clearHostInfoCache(): void {
   hostInfoCache.clear();
@@ -256,7 +259,12 @@ export function useAgentChat(key: AgentKey | null): AgentChat {
     [command],
   );
   const rename = useCallback(
-    (name: string) => command((agentId) => ({ type: 'agent.rename', agentId, name })),
+    (name: string) =>
+      command((agentId) => ({ type: 'agent.rename', agentId, name })).catch((error: unknown) => {
+        // Um serviço de antes do renomear recusa o pedido com o texto da validação (em inglês).
+        if (error instanceof Error && /request\.type/.test(error.message)) throw new Error(RENAME_NOT_SUPPORTED);
+        throw error;
+      }),
     [command],
   );
   const respond = useCallback(

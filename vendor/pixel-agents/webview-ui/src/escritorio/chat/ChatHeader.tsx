@@ -171,21 +171,19 @@ function ChatTitle({
 
   if (draft === null) {
     return (
-      <span
-        className={`${TITLE_CLASS} ${onRename ? 'cursor-text hover:underline' : ''}`}
+      <button
+        type="button"
+        className={`${TITLE_CLASS} min-w-0 max-w-full text-left p-0 bg-transparent border-0 ${onRename ? 'cursor-text hover:underline' : 'cursor-default'}`}
         data-testid="chat-title"
         title={onRename ? 'Clique para renomear' : undefined}
-        onClick={
-          onRename
-            ? () => {
-                finished.current = false;
-                setDraft(title);
-              }
-            : undefined
-        }
+        disabled={!onRename}
+        onClick={() => {
+          finished.current = false;
+          setDraft(title);
+        }}
       >
         {title}
-      </span>
+      </button>
     );
   }
 

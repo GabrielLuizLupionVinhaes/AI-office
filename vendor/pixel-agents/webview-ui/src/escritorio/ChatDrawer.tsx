@@ -99,6 +99,7 @@ export function ChatDrawer({
             title="Arraste para redimensionar"
           />
           <ChatHeader
+            key={`cabecalho:${keyId ?? ''}`} // um campo de nome aberto não passa para outro agente (chave própria: a do Fragment abaixo é a do agente)
             title={title}
             room={room}
             offline={offline}

@@ -138,6 +138,15 @@ describe('music composer', () => {
     expect(chooseMood('racing', 'town', 12)).toBe('racing');
   });
 
+  it('the 16-bit tune names do not borrow game titles or their level numbering', () => {
+    for (const mood of ['adventure', 'platform', 'racing', 'speed'] as const) {
+      for (let seed = 1; seed <= 400; seed++) {
+        const name = makeSong(seed * 7919, mood, null).name;
+        expect(name, `${mood} ${seed}`).not.toMatch(/Pole Position|Mundo \d-\d/);
+      }
+    }
+  });
+
   it.each(['adventure', 'platform', 'racing', 'speed'] as const)(
     'writes %s tunes with a name and a song code that plays them back',
     (mood) => {

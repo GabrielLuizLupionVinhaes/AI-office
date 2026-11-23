@@ -29,6 +29,8 @@ export interface MyMusicDeps {
   onVolume: (fn: (v: number) => void) => () => void;
   /** Pausa o rádio sintetizado; diz se ele estava tocando. */
   pauseRadio: () => boolean;
+  /** O player foi escondido (pelas configurações do rádio ou do escritório): nada pode ficar tocando. */
+  onRadioHidden: (fn: () => void) => () => void;
 }
 
 export interface MyMusicState {
@@ -171,8 +173,13 @@ export function createMyMusic(deps: MyMusicDeps) {
     if (pos < 0 || pos >= order.length) pos = 0;
     set({ playing: true });
     if (audio && audio.src === trackUrl(order[pos]!) && audio.paused) {
-      void audio.play().catch(() => failed());
+      const a = audio;
+      const src = a.src;
       set({ error: null });
+      // Um Pausa antes de a faixa começar rejeita este play (AbortError): não é falha da faixa.
+      void a.play().catch(() => {
+        if (state.playing && a.src === src) failed();
+      });
     } else playCurrent();
   }
 
@@ -180,6 +187,13 @@ export function createMyMusic(deps: MyMusicDeps) {
     audio?.pause();
     set({ playing: false });
   }
+
+  // Esconder o player (por qualquer caminho) pausa a estação.
+  deps.onRadioHidden(() => {
+    if (state.playing) pause();
+  });
+  // A estação escolhida na abertura anterior já lê a pasta (o player mostra o que tem nela).
+  if (state.active && deps.api()) void refresh();
 
   return {
     subscribe(fn: () => void): () => void {
@@ -194,6 +208,7 @@ export function createMyMusic(deps: MyMusicDeps) {
       const radioWasPlaying = deps.pauseRadio();
       set({ active: true });
       await refresh();
+      if (!state.active) return; // um clima foi escolhido enquanto a pasta era lida
       if (radioWasPlaying) await play();
     },
     /** Sai da estação (pausa); devolve se ela estava tocando, para o rádio continuar no lugar dela. */
@@ -245,10 +260,14 @@ export const myMusic: MyMusic = createMyMusic({
   storage: typeof localStorage !== 'undefined' ? localStorage : null,
   volume: () => officeRadio.getState().volume,
   onVolume: (fn) => officeRadio.subscribe(() => fn(officeRadio.getState().volume)),
-  pauseRadio: () => {
-    const playing = officeRadio.getState().playing;
-    if (playing) void officeRadio.toggle();
-    return playing;
+  pauseRadio: () => officeRadio.pause(),
+  onRadioHidden: (fn) => {
+    let hidden = officeRadio.getState().hidden;
+    return officeRadio.subscribe(() => {
+      const now = officeRadio.getState().hidden;
+      if (now && !hidden) fn();
+      hidden = now;
+    });
   },
 });
 

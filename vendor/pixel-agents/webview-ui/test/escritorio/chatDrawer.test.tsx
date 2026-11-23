@@ -192,6 +192,50 @@ describe('ChatDrawer', () => {
     await waitFor(() => expect(fake.calls('agent.rename')).toEqual([expect.objectContaining({ name: 'Relatórios' })]));
   });
 
+  it('an old service (no rename yet) gets a clear message instead of the validation text', async () => {
+    const fake = fakeApi({
+      commands: (_key, req) => {
+        if (req.type === 'agent.rename') {
+          throw new Error("request.type: Invalid discriminator value. Expected 'host.info' | 'fs.listDirs'");
+        }
+        return {};
+      },
+    });
+    window.escritorio = fake.api;
+    renderDrawer();
+    fireEvent.click(screen.getByTestId('chat-title'));
+    const input = screen.getByRole('textbox', { name: 'Nome da conversa' });
+    fireEvent.change(input, { target: { value: 'Campanhas' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() =>
+      expect(screen.getByTestId('chat-error').textContent).toContain(
+        'Este servidor ainda não sabe renomear: o serviço dele é atualizado na próxima conexão sem agentes trabalhando.',
+      ),
+    );
+  });
+
+  it('the name is a button (keyboard reachable) and an open name field does not follow a switch to another agent', async () => {
+    window.escritorio = fakeApi().api;
+    const view = renderDrawer();
+    expect(screen.getByTestId('chat-title').tagName).toBe('BUTTON');
+    fireEvent.click(screen.getByTestId('chat-title'));
+    expect(screen.getByRole('textbox', { name: 'Nome da conversa' })).toBeTruthy();
+    view.rerender(
+      <ChatDrawer
+        title="outro #2"
+        room="vps · /srv/app"
+        offline={false}
+        agentKey={{ hostAlias: 'vps', agentId: 'a2' }}
+        isOpen
+        widthPx={480}
+        onResizeStart={() => {}}
+        onClose={() => {}}
+      />,
+    );
+    expect(screen.queryByRole('textbox', { name: 'Nome da conversa' })).toBeNull();
+    expect(screen.getByTestId('chat-title').textContent).toBe('outro #2');
+  });
+
   it('an offline server cannot rename', () => {
     window.escritorio = fakeApi().api;
     renderDrawer({ offline: true });

@@ -146,6 +146,14 @@ class OfficeRadio {
     this.switchTo(this.queued);
   }
 
+  /** escritorio-ia: pausa se estiver tocando (pelo estado interno, que muda na hora; o snapshot só depois do
+   *  `suspend`) e diz se tocava. "Minhas músicas" usa isto para nunca tocar junto com o rádio. */
+  pause(): boolean {
+    if (!this.playing) return false;
+    void this.toggle();
+    return true;
+  }
+
   /** Plays the tune a song code names; false when the code isn't one. */
   playCode(code: string): boolean {
     const parsed = parseSongCode(code);

@@ -102,7 +102,7 @@ export class MyMusic {
     const file = this.files[id]!;
     if (path.dirname(file) !== this.folder || !isAudio(file)) return null;
     try {
-      return fs.statSync(file).isFile() ? file : null;
+      return fs.lstatSync(file).isFile() ? file : null; // lstat: um atalho/link posto depois da listagem não passa
     } catch {
       return null;
     }

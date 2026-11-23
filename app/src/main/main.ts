@@ -257,7 +257,8 @@ async function serveTrack(music: MyMusic, url: string): Promise<Response> {
   if (!file) return new Response('Faixa não encontrada.', { status: 404 });
   try {
     const res = await net.fetch(pathToFileURL(file).href);
-    return new Response(res.body, { status: 200, headers: { 'content-type': mimeFor(file) } });
+    // no-store: o número de uma faixa muda a cada listagem.
+    return new Response(res.body, { status: 200, headers: { 'content-type': mimeFor(file), 'cache-control': 'no-store' } });
   } catch (error) {
     log('falha ao ler uma faixa de Minhas músicas', error);
     return new Response('Faixa ilegível.', { status: 500 });
