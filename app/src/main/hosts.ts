@@ -2,7 +2,7 @@ import * as fs from 'node:fs';
 
 import {
   createSshExec, HostConnection, installAskpass, listSshHosts, PasswordVault,
-  type Cipher, type HostStatus, type ServiceBundle, type ServiceClient, type SshExec,
+  type Cipher, type HostState, type HostStatus, type ServiceBundle, type ServiceClient, type SshExec,
 } from '@escritorio-ia/connection';
 import type { AppPaths } from './paths.js';
 import type { RemoteBridge } from './remoteBridge.js';
@@ -31,6 +31,11 @@ export interface HostManagerDeps {
   createConnection?: (host: string) => HostConnection;
 }
 
+/** O que `hosts.json` guarda de cada servidor. */
+interface HostMarks { needsPassword?: true; blocked?: string }
+/** Estados em que uma nova tentativa automática só repetiria a falha. */
+const BLOCKING: readonly HostState[] = ['error', 'auth_required', 'host_key_changed', 'unsupported'];
+
 const SSH_EXE = 'C:\\Windows\\System32\\OpenSSH\\ssh.exe';
 const IDLE_STATUS: HostStatus = { state: 'idle', message: null, deferredUpdate: false, serviceVersion: null };
 
@@ -53,7 +58,10 @@ export class HostManager {
   private readonly connections = new Map<string, HostConnection>();
   /** Servidores que estavam conectados e ainda não avisaram a queda à ponte. */
   private readonly online = new Set<string>();
-  private readonly needsPassword: Set<string>;
+  /** `hosts.json`: o que cada servidor já mostrou, para o próximo início não repetir um login que vai falhar. */
+  private readonly marks: Map<string, HostMarks>;
+  private closed = false;
+  private autoConnecting: Promise<void> | null = null;
   private readonly listeners = new Set<(hosts: HostView[]) => void>();
   private readonly unsubscribers: Array<() => void> = [];
 
@@ -67,7 +75,7 @@ export class HostManager {
     this.rooms = deps.rooms;
     this.bundle = deps.bundle;
     this.vault = new PasswordVault({ file: deps.paths.passwordsFile, cipher: deps.cipher });
-    this.needsPassword = readNeedsPassword(deps.paths.hostsFile);
+    this.marks = readMarks(deps.paths.hostsFile);
     const askpassCmd = installAskpass({ dir: deps.paths.askpassDir, runAsNode: deps.runAsNode });
     const exec: SshExec = createSshExec({
       sshExe: SSH_EXE, knownHostsFile: deps.paths.knownHostsFile, askpassCmd, askpassNodeExe: deps.nodeExe,
@@ -89,7 +97,9 @@ export class HostManager {
   }
 
   async connect(alias: string, password?: { value: string; remember: boolean }): Promise<void> {
+    this.requireOpen();
     this.requireKnown(alias);
+    this.setMark(alias, 'blocked', undefined); // o usuário agiu: vale tentar de novo
     await this.connectionFor(alias).connect(password);
   }
 
@@ -101,11 +111,22 @@ export class HostManager {
    * Conecta, um de cada vez, os servidores que têm sala e ou têm senha lembrada ou nunca pediram senha (chave).
    * Servidor marcado como "precisa de senha" sem senha lembrada fica parado: a interface pede ao clicar.
    */
-  async autoConnect(): Promise<void> {
+  autoConnect(): Promise<void> {
+    // Chamadas sobrepostas dividem a mesma fila: nunca dois logins em paralelo.
+    this.autoConnecting ??= this.runAutoConnect().finally(() => {
+      this.autoConnecting = null;
+    });
+    return this.autoConnecting;
+  }
+
+  private async runAutoConnect(): Promise<void> {
     const withRooms = new Set(this.rooms.list().map((room) => room.hostAlias));
     for (const host of this.list()) {
+      if (this.closed) return;
       if (!withRooms.has(host.alias)) continue;
-      if (!host.rememberedPassword && this.needsPassword.has(host.alias)) continue;
+      const marks = this.marks.get(host.alias);
+      if (marks?.blocked) continue; // terminou em erro, senha recusada etc.: só o usuário tenta de novo
+      if (!host.rememberedPassword && marks?.needsPassword) continue;
       await this.connectionFor(host.alias).connect();
     }
   }
@@ -123,9 +144,14 @@ export class HostManager {
 
   /** Desconecta todos e espera cada um: nenhum ssh.exe de túnel sobrevive ao app. */
   async shutdown(): Promise<void> {
+    this.closed = true;
     await Promise.allSettled([...this.connections.values()].map((connection) => connection.disconnect()));
     for (const unsubscribe of this.unsubscribers.splice(0)) unsubscribe();
     this.listeners.clear();
+  }
+
+  private requireOpen(): void {
+    if (this.closed) throw new Error('O app está encerrando: não é possível conectar.');
   }
 
   private requireKnown(alias: string): void {
@@ -135,6 +161,7 @@ export class HostManager {
   }
 
   private connectionFor(alias: string): HostConnection {
+    this.requireOpen();
     let connection = this.connections.get(alias);
     if (connection) return connection;
     connection = this.makeConnection(alias);
@@ -147,24 +174,30 @@ export class HostManager {
   }
 
   private onStatus(alias: string, status: HostStatus): void {
-    if (status.state === 'connected') {
+    const { state } = status;
+    if (state === 'connected') {
       this.online.add(alias);
-      this.setNeedsPassword(alias, false);
+      this.setMark(alias, 'blocked', undefined);
+      // Só um login por chave (sem senha conhecida) mostra que a senha deixou de ser necessária.
+      if (this.vault.get(alias) === null) this.setMark(alias, 'needsPassword', undefined);
     } else {
       if (this.online.delete(alias)) this.bridge.hostOffline(alias); // uma vez por transição
-      if (status.state === 'needs_password') this.setNeedsPassword(alias, true);
+      if (state === 'needs_password' || state === 'auth_required') this.setMark(alias, 'needsPassword', true);
+      if (BLOCKING.includes(state)) this.setMark(alias, 'blocked', state);
     }
     this.emit();
   }
 
-  private setNeedsPassword(alias: string, needed: boolean): void {
-    if (this.needsPassword.has(alias) === needed) return;
-    if (needed) this.needsPassword.add(alias);
-    else this.needsPassword.delete(alias);
+  private setMark<K extends keyof HostMarks>(alias: string, key: K, value: HostMarks[K] | undefined): void {
+    const current = this.marks.get(alias) ?? {};
+    if (current[key] === value) return;
+    const next: HostMarks = { ...current };
+    if (value === undefined) delete next[key];
+    else next[key] = value;
+    if (next.needsPassword || next.blocked) this.marks.set(alias, next);
+    else this.marks.delete(alias);
     try {
-      const file: Record<string, { needsPassword: true }> = {};
-      for (const name of this.needsPassword) file[name] = { needsPassword: true };
-      writeJsonAtomic(this.paths.hostsFile, file);
+      writeJsonAtomic(this.paths.hostsFile, Object.fromEntries(this.marks));
     } catch {
       /* a memória vale nesta execução; um disco com erro não derruba a conexão */
     }
@@ -183,8 +216,8 @@ export class HostManager {
   }
 }
 
-function readNeedsPassword(file: string): Set<string> {
-  const result = new Set<string>();
+function readMarks(file: string): Map<string, HostMarks> {
+  const result = new Map<string, HostMarks>();
   let parsed: unknown;
   try {
     parsed = JSON.parse(fs.readFileSync(file, 'utf-8'));
@@ -193,7 +226,11 @@ function readNeedsPassword(file: string): Set<string> {
   }
   if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return result;
   for (const [alias, value] of Object.entries(parsed)) {
-    if ((value as { needsPassword?: unknown } | null)?.needsPassword === true) result.add(alias);
+    const v = (value ?? {}) as { needsPassword?: unknown; blocked?: unknown };
+    const marks: HostMarks = {};
+    if (v.needsPassword === true) marks.needsPassword = true;
+    if (typeof v.blocked === 'string' && v.blocked !== '') marks.blocked = v.blocked;
+    if (marks.needsPassword || marks.blocked) result.set(alias, marks);
   }
   return result;
 }

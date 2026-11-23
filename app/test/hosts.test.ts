@@ -209,9 +209,91 @@ describe('HostManager', () => {
     await third.autoConnect();
     expect([...connections.keys()].sort()).toEqual(['vps-a', 'vps-b']);
 
-    // Reaching connected clears the mark.
+    // A password login keeps the mark; a key-based login (no password known) clears it.
+    connections.get('vps-a')!.setState('connected');
+    expect(JSON.parse(fs.readFileSync(paths.hostsFile, 'utf-8'))).toEqual({ 'vps-a': { needsPassword: true } });
+    fs.rmSync(paths.passwordsFile);
+    connections.clear();
+    const fourth = make();
+    await fourth.connect('vps-a');
     connections.get('vps-a')!.setState('connected');
     expect(JSON.parse(fs.readFileSync(paths.hostsFile, 'utf-8'))).toEqual({});
+  });
+
+  it('a password login keeps the needs-password mark', async () => {
+    fs.mkdirSync(path.dirname(paths.passwordsFile), { recursive: true });
+    fs.writeFileSync(paths.passwordsFile, JSON.stringify({ 'vps-a': Buffer.from('pw1').toString('base64') }));
+    const manager = make();
+    await manager.connect('vps-a');
+    connections.get('vps-a')!.setState('needs_password');
+    connections.get('vps-a')!.setState('connected');
+    expect(JSON.parse(fs.readFileSync(paths.hostsFile, 'utf-8'))).toEqual({ 'vps-a': { needsPassword: true } });
+  });
+
+  it('auth_required marks the host as needing a password', async () => {
+    const manager = make();
+    await manager.connect('vps-a');
+    connections.get('vps-a')!.setState('auth_required');
+    const file = JSON.parse(fs.readFileSync(paths.hostsFile, 'utf-8'));
+    expect(file['vps-a'].needsPassword).toBe(true);
+  });
+
+  it('does not auto-connect a host that ended in error on the previous run', async () => {
+    rooms.add({ hostAlias: 'vps-a', path: '/a', name: 'A' });
+    rooms.add({ hostAlias: 'vps-b', path: '/b', name: 'B' });
+    fs.writeFileSync(paths.passwordsFile, JSON.stringify({ 'vps-a': Buffer.from('pw').toString('base64') }));
+    const first = make();
+    await first.connect('vps-a');
+    connections.get('vps-a')!.setState('error', 'tentativas de autenticação demais');
+    expect(JSON.parse(fs.readFileSync(paths.hostsFile, 'utf-8'))['vps-a'].blocked).toBe('error');
+
+    connections.clear();
+    const second = make();
+    await second.autoConnect(); // vps-a has a remembered password but is blocked
+    expect([...connections.keys()]).toEqual(['vps-b']);
+  });
+
+  it('a user connect clears the blocked mark', async () => {
+    fs.mkdirSync(path.dirname(paths.hostsFile), { recursive: true });
+    fs.writeFileSync(paths.hostsFile, JSON.stringify({ 'vps-a': { blocked: 'error' } }));
+    const manager = make();
+    await manager.connect('vps-a');
+    expect(JSON.parse(fs.readFileSync(paths.hostsFile, 'utf-8'))).toEqual({});
+  });
+
+  it('shutdown stops a running autoConnect and refuses new connects', async () => {
+    rooms.add({ hostAlias: 'vps-a', path: '/a', name: 'A' });
+    rooms.add({ hostAlias: 'vps-b', path: '/b', name: 'B' });
+    let release: () => void = () => {};
+    const manager = make({
+      connectImpl: (host) => host === 'vps-a' ? () => new Promise<void>((r) => { release = r; }) : async () => {},
+    });
+    const running = manager.autoConnect();
+    await new Promise((r) => setTimeout(r, 5));
+    await manager.shutdown();
+    release();
+    await running;
+    expect([...connections.keys()]).toEqual(['vps-a']);
+    await expect(manager.connect('vps-b')).rejects.toThrow(/encerr/);
+    expect([...connections.keys()]).toEqual(['vps-a']);
+  });
+
+  it('overlapping autoConnect calls run one sequence', async () => {
+    rooms.add({ hostAlias: 'vps-a', path: '/a', name: 'A' });
+    rooms.add({ hostAlias: 'vps-b', path: '/b', name: 'B' });
+    const order: string[] = [];
+    const manager = make({ connectImpl: (host) => async () => { order.push(host); await new Promise((r) => setTimeout(r, 10)); } });
+    await Promise.all([manager.autoConnect(), manager.autoConnect()]);
+    expect(order).toEqual(['vps-a', 'vps-b']);
+  });
+
+  it.each([false, true])('installs the askpass with the real wiring (runAsNode=%s)', (runAsNode) => {
+    const manager = new HostManager({
+      paths, bridge: bridge(), rooms, bundle, cipher, nodeExe: 'C:\node\node.exe', runAsNode,
+    });
+    const cmd = fs.readFileSync(path.join(paths.askpassDir, 'askpass.cmd'), 'utf-8');
+    expect(cmd.includes('ELECTRON_RUN_AS_NODE')).toBe(runAsNode);
+    expect(manager.list().map((h) => h.alias)).toEqual(['vps-a', 'vps-b', 'vps-c']);
   });
 
   it('autoConnect connects hosts one at a time', async () => {
