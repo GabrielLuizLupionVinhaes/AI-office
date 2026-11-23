@@ -1,0 +1,74 @@
+export const PROTOCOL_VERSION = 1;
+export const PERMISSION_MODES = ['default', 'acceptEdits', 'plan', 'auto', 'bypassPermissions'] as const;
+export type PermissionModeId = (typeof PERMISSION_MODES)[number];
+export type AgentState = 'idle' | 'working' | 'waiting' | 'sleeping' | 'error' | 'closed';
+export type RequestKind = 'permission' | 'question' | 'plan';
+
+export interface PendingRequest {
+  requestId: string; kind: RequestKind; toolName: string; toolUseId: string | null;
+  displayName: string | null; description: string | null; input: Record<string, unknown>; canPersist: boolean;
+}
+export type AssistantBlock =
+  | { type: 'text'; text: string }
+  | { type: 'thinking'; text: string }
+  | { type: 'tool_use'; id: string; name: string; input: unknown };
+export type NoticeCode = 'api_retry' | 'interrupted' | 'compacted' | 'history_imported' | 'process_error' | 'service_restarted';
+export type AgentEvent =
+  | { type: 'state'; state: AgentState }
+  | { type: 'session'; sessionId: string }
+  | { type: 'user_message'; text: string; source: 'app' | 'history' }
+  | { type: 'assistant_delta'; messageId: string; text: string }
+  | { type: 'assistant_message'; messageId: string; model: string; blocks: AssistantBlock[]; source: 'live' | 'history' }
+  | { type: 'tool_result'; toolUseId: string; isError: boolean; content: string }
+  | { type: 'request'; request: PendingRequest }
+  | { type: 'request_resolved'; requestId: string; outcome: 'allowed' | 'denied' | 'answered' | 'cancelled' }
+  | { type: 'turn_end'; subtype: string; isError: boolean; durationMs: number; costUsd: number | null; resultText: string | null }
+  | { type: 'context'; usedTokens: number }
+  | { type: 'settings'; model: string; permissionMode: PermissionModeId }
+  | { type: 'notice'; level: 'info' | 'warn' | 'error'; code: NoticeCode; message: string };
+export interface EventEnvelope { agentId: string; seq: number; at: number; event: AgentEvent }
+
+export interface AgentSummary {
+  agentId: string; name: string; cwd: string; sessionId: string | null; model: string; permissionMode: PermissionModeId;
+  state: AgentState; pending: PendingRequest[]; createdAt: string; lastActivityAt: string; lastSeq: number;
+}
+export type Decision =
+  | { kind: 'allow'; scope: 'once' | 'session' | 'project' }
+  | { kind: 'deny'; message: string }
+  | { kind: 'answer'; answers: Record<string, string> }
+  | { kind: 'approve_plan'; mode: 'default' | 'acceptEdits' }
+  | { kind: 'reject_plan'; message: string };
+
+export interface ModelOption { value: string; displayName: string; supportsAutoMode: boolean }
+export interface HostInfo {
+  hostname: string; user: string; isRoot: boolean; serviceVersion: string; protocolVersion: number;
+  sdkVersion: string; claudeCodeVersion: string | null; subscriptionType: string | null;
+  models: ModelOption[]; permissionModes: PermissionModeId[];
+}
+export interface DirListing { path: string; parent: string | null; dirs: { name: string; path: string }[] }
+export interface SessionSummary { sessionId: string; title: string; lastModified: number; fileSize: number | null; gitBranch: string | null }
+
+export type ClientRequest =
+  | { type: 'host.info' }
+  | { type: 'fs.listDirs'; path: string }
+  | { type: 'sessions.list'; dir: string; offset: number; limit: number }
+  | { type: 'agent.list' }
+  | { type: 'agent.create'; name: string; cwd: string; model: string; permissionMode: PermissionModeId; resume?: { sessionId: string; fork: boolean } }
+  | { type: 'agent.send'; agentId: string; text: string }
+  | { type: 'agent.interrupt'; agentId: string }
+  | { type: 'agent.setModel'; agentId: string; model: string }
+  | { type: 'agent.setMode'; agentId: string; mode: PermissionModeId }
+  | { type: 'agent.respond'; agentId: string; requestId: string; decision: Decision }
+  | { type: 'agent.history'; agentId: string; beforeSeq: number | null; limit: number }
+  | { type: 'agent.close'; agentId: string };
+export type ErrorCode = 'unauthorized' | 'protocol_mismatch' | 'bad_request' | 'not_found' | 'invalid_state' | 'internal';
+export type ClientMessage =
+  | { type: 'hello'; token: string; protocolVersion: number; cursors: Record<string, number> }
+  | { type: 'request'; id: string; request: ClientRequest };
+export type ServiceMessage =
+  | { type: 'welcome'; protocolVersion: number; serviceVersion: string; agents: AgentSummary[] }
+  | { type: 'response'; id: string; ok: true; result: unknown }
+  | { type: 'response'; id: string; ok: false; error: { code: ErrorCode; message: string } }
+  | { type: 'event'; envelope: EventEnvelope }
+  | { type: 'agent_updated'; agent: AgentSummary }
+  | { type: 'error'; code: ErrorCode; message: string };

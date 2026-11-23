@@ -1,0 +1,51 @@
+import { describe, expect, it } from 'vitest';
+import { parseClientMessage } from '../src/index.js';
+
+const req = (request: unknown) => ({ type: 'request', id: '1', request });
+
+describe('parseClientMessage', () => {
+  it('accepts a valid hello', () => {
+    const r = parseClientMessage({ type: 'hello', token: 'a'.repeat(64), protocolVersion: 1, cursors: { x: 3 } });
+    expect(r.ok).toBe(true);
+  });
+
+  it('rejects a hello without token', () => {
+    expect(parseClientMessage({ type: 'hello', protocolVersion: 1, cursors: {} }).ok).toBe(false);
+  });
+
+  it('accepts every decision kind in agent.respond', () => {
+    const decisions = [
+      { kind: 'allow', scope: 'once' },
+      { kind: 'allow', scope: 'session' },
+      { kind: 'allow', scope: 'project' },
+      { kind: 'deny', message: 'no' },
+      { kind: 'answer', answers: { q: 'a' } },
+      { kind: 'approve_plan', mode: 'acceptEdits' },
+      { kind: 'reject_plan', message: 'redo' },
+    ];
+    for (const decision of decisions) {
+      const r = parseClientMessage(req({ type: 'agent.respond', agentId: 'a', requestId: 'r', decision }));
+      expect(r.ok, JSON.stringify(decision)).toBe(true);
+    }
+  });
+
+  it('rejects an unknown request type', () => {
+    expect(parseClientMessage(req({ type: 'agent.explode' })).ok).toBe(false);
+  });
+
+  it('rejects agent.send with empty text', () => {
+    expect(parseClientMessage(req({ type: 'agent.send', agentId: 'a', text: '' })).ok).toBe(false);
+  });
+
+  it('bounds sessions.list limit to 1..100', () => {
+    const mk = (limit: number) => req({ type: 'sessions.list', dir: '/x', offset: 0, limit });
+    expect(parseClientMessage(mk(0)).ok).toBe(false);
+    expect(parseClientMessage(mk(101)).ok).toBe(false);
+    expect(parseClientMessage(mk(100)).ok).toBe(true);
+  });
+
+  it('rejects history limit above 500', () => {
+    const r = parseClientMessage(req({ type: 'agent.history', agentId: 'a', beforeSeq: null, limit: 501 }));
+    expect(r.ok).toBe(false);
+  });
+});

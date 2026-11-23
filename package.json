@@ -1,0 +1,16 @@
+{
+  "name": "escritorio-ia",
+  "private": true,
+  "type": "module",
+  "workspaces": ["packages/*"],
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc -p packages/protocol && tsc -p packages/service"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3",
+    "vitest": "4.1.12",
+    "@types/node": "24.19.2",
+    "esbuild": "0.28.2"
+  }
+}
