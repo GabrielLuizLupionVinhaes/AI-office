@@ -24,8 +24,10 @@ import type { ConversationSearchScope } from './conversations/ConversationList.j
 import { ConversationSearch } from './conversations/ConversationSearch.js';
 import { ConversationSidebar } from './conversations/ConversationSidebar.js';
 import { useConversationSidebar } from './conversations/useConversationSidebar.js';
+import { ChatDrawer } from './escritorio/ChatDrawer.js'; // escritorio-ia: gaveta de chat
 import { HostsBar } from './escritorio/HostsBar.js'; // escritorio-ia: barra de servidores
 import { RoomModal } from './escritorio/RoomModal.js'; // escritorio-ia: modal de sala
+import { useChatDrawer } from './escritorio/useChatDrawer.js'; // escritorio-ia: estado da gaveta de chat
 import { useDirectoryEditor } from './hooks/useDirectoryEditor.js';
 import { useEditorActions } from './hooks/useEditorActions.js';
 import { useEditorKeyboard } from './hooks/useEditorKeyboard.js';
@@ -191,6 +193,10 @@ function App() {
     besidePx: hasSidebar && sidebar.open ? CONVERSATION_SIDEBAR_WIDTH_PX : 0,
   });
 
+  const chatDrawer = useChatDrawer({ // escritorio-ia: gaveta de chat
+    besidePx: hasSidebar && sidebar.open ? CONVERSATION_SIDEBAR_WIDTH_PX : 0, // escritorio-ia
+  }); // escritorio-ia
+  const { open: openChat } = chatDrawer; // escritorio-ia
   const { launch: launchIntoDirectory, resume: resumeAndFocus } = useLaunchActions(
     terminalDrawer.expectLaunch,
   );
@@ -387,6 +393,7 @@ function App() {
       // If clicked agent is a sub-agent, focus the parent's terminal instead
       const os = getOfficeState();
       const focusId = os.terminalOwnerOf(agentId);
+      if (window.escritorio) void openChat(focusId); // escritorio-ia: agente remoto abre o chat
       transport.send({ type: 'focusAgent', id: focusId });
       // Standalone: focusAgent is a no-op server-side (there's no editor to
       // raise a panel in), so focus is resolved here — reveal the agent's tab
@@ -401,7 +408,7 @@ function App() {
         if (isMobile) showMobileTerminal();
       }
     },
-    [terminalAgentIds, isMobile, revealTerminal, showMobileTerminal],
+    [terminalAgentIds, isMobile, revealTerminal, showMobileTerminal, openChat], // escritorio-ia: openChat
   );
 
   // Desktop card click. A card with a terminal pane is its tab: show that
@@ -412,6 +419,7 @@ function App() {
   const { select: selectTerminal } = terminalDrawer;
   const handleCardSelect = useCallback(
     (agentId: number) => {
+      if (window.escritorio) void openChat(agentId); // escritorio-ia: agente remoto abre o chat
       if (terminalAgentIds.includes(agentId)) {
         selectTerminal(agentId);
         return;
@@ -419,7 +427,7 @@ function App() {
       transport.send({ type: 'focusAgent', id: agentId });
       getOfficeState().selectAndFollow(agentId);
     },
-    [terminalAgentIds, selectTerminal],
+    [terminalAgentIds, selectTerminal, openChat], // escritorio-ia: openChat
   );
 
   // A running conversation pressed in the desktop sidebar: its agent, as its
@@ -876,6 +884,15 @@ function App() {
               onStatusChange={terminalDrawer.onStatusChange}
             />
           )}
+          {chatDrawer.header && ( // escritorio-ia: gaveta de chat, irmã flex do TerminalDrawer
+            <ChatDrawer // escritorio-ia
+              {...chatDrawer.header} // escritorio-ia
+              isOpen={chatDrawer.isOpen} // escritorio-ia
+              widthPx={chatDrawer.widthPx} // escritorio-ia
+              onResizeStart={chatDrawer.onResizeStart} // escritorio-ia
+              onClose={chatDrawer.close} // escritorio-ia
+            /> // escritorio-ia
+          )}{/* escritorio-ia */}
         </>
       )}
 
