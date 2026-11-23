@@ -1,0 +1,212 @@
+/* escritorio-ia: arquivo novo. Markdown do chat (MarkdownView) e destaque de código (classes do highlight.js,
+   cores no estilo do VS Code escuro). Fora de camada, para vencer o `* { font-pixel }` da camada base: o código
+   é monoespaçado, como no terminal. */
+
+.chat-markdown {
+  --chat-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace;
+  --chat-code-bg: var(--color-bg-dark);
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.chat-markdown > :first-child {
+  margin-top: 0;
+}
+.chat-markdown > :last-child {
+  margin-bottom: 0;
+}
+
+.chat-markdown p,
+.chat-markdown ul,
+.chat-markdown ol,
+.chat-markdown blockquote,
+.chat-markdown .chat-table,
+.chat-markdown .chat-code {
+  margin: 0 0 8px;
+}
+
+.chat-markdown h1,
+.chat-markdown h2,
+.chat-markdown h3,
+.chat-markdown h4,
+.chat-markdown h5,
+.chat-markdown h6 {
+  margin: 12px 0 6px;
+  color: var(--color-accent-bright);
+  font-weight: normal;
+}
+.chat-markdown h1 {
+  font-size: 30px;
+}
+.chat-markdown h2 {
+  font-size: 26px;
+}
+.chat-markdown h3,
+.chat-markdown h4,
+.chat-markdown h5,
+.chat-markdown h6 {
+  font-size: 22px;
+}
+
+.chat-markdown ul,
+.chat-markdown ol {
+  padding-left: 22px;
+}
+.chat-markdown ul {
+  list-style: square;
+}
+.chat-markdown ol {
+  list-style: decimal;
+}
+.chat-markdown li.task-list-item {
+  list-style: none;
+  margin-left: -22px;
+}
+.chat-markdown li.task-list-item input {
+  margin-right: 6px;
+}
+
+.chat-markdown blockquote {
+  padding-left: 10px;
+  border-left: 2px solid var(--color-border);
+  color: var(--color-text-muted);
+}
+
+.chat-markdown a {
+  color: var(--color-status-active);
+  text-decoration: underline;
+}
+
+.chat-markdown hr {
+  border: 0;
+  border-top: 2px solid var(--color-border);
+  margin: 10px 0;
+}
+
+/* Tabelas (GFM): rolam de lado quando largas. */
+.chat-markdown .chat-table {
+  overflow-x: auto;
+}
+.chat-markdown table {
+  border-collapse: collapse;
+}
+.chat-markdown th,
+.chat-markdown td {
+  border: 2px solid var(--color-border);
+  padding: 2px 8px;
+  text-align: left;
+}
+.chat-markdown th {
+  background: var(--color-bg-dark);
+}
+
+/* Código: inline e em bloco, monoespaçado. */
+.chat-markdown code {
+  font-family: var(--chat-mono);
+  font-size: 15px;
+}
+.chat-markdown :not(pre) > code {
+  padding: 0 4px;
+  background: var(--chat-code-bg);
+  border: 1px solid var(--color-border);
+}
+.chat-markdown .chat-code {
+  border: 2px solid var(--color-border);
+  background: var(--chat-code-bg);
+}
+.chat-markdown .chat-code-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 8px;
+  border-bottom: 2px solid var(--color-border);
+  color: var(--color-text-muted);
+  font-size: 16px;
+}
+.chat-markdown .chat-code-copy {
+  border: 0;
+  background: transparent;
+  color: var(--color-text-muted);
+  cursor: pointer;
+  font-size: 16px;
+}
+.chat-markdown .chat-code-copy:hover {
+  color: var(--color-text);
+}
+.chat-markdown pre {
+  margin: 0;
+  padding: 8px;
+  overflow-x: auto;
+}
+.chat-markdown pre code {
+  white-space: pre;
+}
+
+/* O raciocínio, aberto: mais discreto que a resposta. */
+.chat-thinking .chat-thinking-body {
+  margin-top: 4px;
+  padding-left: 10px;
+  border-left: 2px solid var(--color-border);
+  color: var(--color-text-muted);
+}
+
+/* highlight.js */
+.chat-markdown .hljs-comment,
+.chat-markdown .hljs-quote {
+  color: #6a9955;
+  font-style: italic;
+}
+.chat-markdown .hljs-keyword,
+.chat-markdown .hljs-selector-tag,
+.chat-markdown .hljs-literal,
+.chat-markdown .hljs-doctag,
+.chat-markdown .hljs-name {
+  color: #569cd6;
+}
+.chat-markdown .hljs-built_in,
+.chat-markdown .hljs-type,
+.chat-markdown .hljs-title.class_ {
+  color: #4ec9b0;
+}
+.chat-markdown .hljs-string,
+.chat-markdown .hljs-regexp,
+.chat-markdown .hljs-template-tag {
+  color: #ce9178;
+}
+.chat-markdown .hljs-number,
+.chat-markdown .hljs-symbol,
+.chat-markdown .hljs-bullet {
+  color: #b5cea8;
+}
+.chat-markdown .hljs-title,
+.chat-markdown .hljs-title.function_,
+.chat-markdown .hljs-section {
+  color: #dcdcaa;
+}
+.chat-markdown .hljs-attr,
+.chat-markdown .hljs-attribute,
+.chat-markdown .hljs-variable,
+.chat-markdown .hljs-params,
+.chat-markdown .hljs-property,
+.chat-markdown .hljs-template-variable {
+  color: #9cdcfe;
+}
+.chat-markdown .hljs-meta,
+.chat-markdown .hljs-subst {
+  color: #c586c0;
+}
+.chat-markdown .hljs-addition {
+  color: #b5cea8;
+  background: rgba(137, 209, 133, 0.12);
+}
+.chat-markdown .hljs-deletion {
+  color: #ce9178;
+  background: rgba(209, 66, 73, 0.15);
+}
+.chat-markdown .hljs-emphasis {
+  font-style: italic;
+}
+.chat-markdown .hljs-strong {
+  font-weight: bold;
+}
