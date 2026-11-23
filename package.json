@@ -5,7 +5,7 @@
   "workspaces": ["packages/*"],
   "scripts": {
     "test": "vitest run",
-    "typecheck": "tsc -p packages/protocol && tsc -p packages/service"
+    "typecheck": "tsc -p packages/protocol && tsc -p packages/service && tsc -p packages/connection"
   },
   "devDependencies": {
     "typescript": "5.9.3",
