@@ -3,13 +3,13 @@
 Data: 2026-11-22 · Servidor: `vps-API` (Ubuntu 24.04, x86_64) · Cliente: Windows 11
 Plano: `docs/superpowers/plans/2026-11-22-fase0-spike.md` · Notas detalhadas: `spikes/fase0/FINDINGS.md`
 
-**Conclusão:** o design se sustenta. Todas as suposições críticas foram confirmadas no servidor real, sem alterar o acesso à VPS e sem tocar em `/root/orbit-gabriel`. Sete pontos mudam ou detalham o design (seção 3).
+**Conclusão:** o design se sustenta. As suposições críticas foram confirmadas no servidor real — inclusive, depois da revisão final, a retomada de conversa salva e o "permitir nesta conversa" —, sem alterar o acesso à VPS e sem alterar arquivos ou históricos de `/root/orbit-gabriel`. Sete pontos mudam ou detalham o design (seção 4), e a revisão deixou requisitos para a Fase 1 (seção 5).
 
 ## 1. Suposições testadas
 
 | Suposição | Resultado | Evidência | Impacto no design |
 |---|---|---|---|
-| Auxiliar de senha com o `ssh.exe` do Windows | **Confirmado, com ressalva** | `SSH_ASKPASS=…\askpass.cmd` + `SSH_ASKPASS_REQUIRE=force` loga como root. Falhou com `CreateProcessW error 2` quando o `.cmd` estava num caminho com espaço/acento; funcionou em `%LOCALAPPDATA%\escritorio-ia-spike\`. | O auxiliar do app vai para uma pasta ASCII sem espaços (§3.1). |
+| Auxiliar de senha com o `ssh.exe` do Windows | **Confirmado, com ressalva** | `SSH_ASKPASS=…\askpass.cmd` + `SSH_ASKPASS_REQUIRE=force` loga como root. Falhou com `CreateProcessW error 2` quando o `.cmd` estava num caminho com espaço/acento; funcionou em `%LOCALAPPDATA%\escritorio-ia-spike\`. | O auxiliar do app vai para uma pasta ASCII sem espaços (§4.1). |
 | `known_hosts` próprio | Confirmado | `-o UserKnownHostsFile="C:/…/known_hosts"` (aspas + `/`) e `StrictHostKeyChecking=accept-new` gravaram a chave ed25519; as opções `-o` prevalecem sobre o `~/.ssh/config` (hash dele inalterado). | Como no design (§5.2). |
 | Instalação do Node 24 | Confirmado | `v24.22.3` de `latest-v24.x`, conferido por SHA-256, em `~/.escritorio-ia/runtime/node/`; Node do sistema (v18) intocado. | Como no design. |
 | Versões do SDK e do Claude Code | Confirmado | SDK `0.3.330` traz o binário nativo `@anthropic-ai/claude-agent-sdk-linux-x64/claude` = `2.1.330`. | Fixar SDK `0.3.330`; não depender de `claude` no PATH. |
@@ -17,20 +17,23 @@ Plano: `docs/superpowers/plans/2026-11-22-fase0-spike.md` · Notas detalhadas: `
 | `settingSources` e CLAUDE.md | Confirmado | Com `['user','project','local']` o CLAUDE.md da pasta é seguido; com `[]` não. Omitir = todas as fontes (igual à CLI). Fontes do usuário trazem 33 MCP, 108 comandos `/`, 67 skills, 10 plugins. | Carregar todas as fontes + preset `claude_code`. |
 | `supportedModels()` | Confirmado | `default`, `opus` (Opus 5.5), `fable` (Fable 5.2), `sonnet` (Sonnet 5.5), `haiku` (Haiku 5.5) + ids antigos; `supportsAutoMode` em quase todos. | Seletor de modelo alimentado por essa lista. |
 | Streaming | Confirmado | `includePartialMessages: true` → `stream_event` com `content_block_delta`/`text_delta`. | Como no design. |
-| `canUseTool` — permitir e negar | Confirmado | `(toolName, input, { suggestions, displayName, description, toolUseID, requestId, blockedPath?, requiresUserInteraction? })`; `allow` + `updatedInput` executa; `deny` + `message` volta como `tool_result` com erro e entra em `permission_denials`. | Cartão de permissão usa `displayName`/`description`; ver "permitir sempre" (§3.4). |
+| `canUseTool` — permitir e negar | Confirmado | `(toolName, input, { suggestions, displayName, description, toolUseID, requestId, blockedPath?, requiresUserInteraction? })`; `allow` + `updatedInput` executa; `deny` + `message` volta como `tool_result` com erro e entra em `permission_denials`. | Cartão de permissão usa `displayName`/`description`; ver "permitir sempre" (§4.4). |
 | Respostas de `AskUserQuestion` | Confirmado | `input.questions[] = { question, header, multiSelect, options[{label, description}] }`; responder com `updatedInput.answers = { [question]: label }`. | Cartão de pergunta com opções. |
 | `ExitPlanMode` | Confirmado | Chega com `{ plan, planFilePath }`; negar com mensagem mantém tudo. No modo Plano o Claude Code **trocou para Sonnet** e **gravou o plano em `~/.claude/plans/`** sem pedir (padrão dele). | Mostrar o modelo real por mensagem; cartão de aprovação de plano. |
 | `setModel` | Confirmado | Haiku → `setModel('sonnet')` → `claude-sonnet-5-5` na mesma `session_id`. | Troca de modelo no meio da conversa. |
 | `setPermissionMode` | Confirmado | `acceptEdits` editou sem chamar `canUseTool`; `plan` funcionou. | Seletor de modo. |
 | `interrupt` | Confirmado | Retorna `{ still_queued: [] }`; turno termina com `error_during_execution` / `aborted_streaming`; a conversa continua. | Botão Parar. |
 | `bypassPermissions` como root | **Recusado** | `--dangerously-skip-permissions cannot be used with root/sudo privileges for security reasons`. | "Pular permissões" não aparece quando o serviço roda como root. |
-| Eventos `session_state` | Confirmado | `CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS=1` → `system/session_state_changed`: `running` → `requires_action` → `running` → `idle`. | Fonte principal do estado do bonequinho (§3.3). |
-| `listSessions` e `includeProgrammatic` | Confirmado, com ressalva | Conversas do VS Code aparecem sem `includeProgrammatic`. **Sem `includeWorktrees: false` entram conversas de outras worktrees** (31 de `orbit-jonas`); com ele, exatamente as 23 de `orbit-gabriel`. | Lista da sala com `includeWorktrees: false` + paginação (§3.5). |
+| Eventos `session_state` | Confirmado | `CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS=1` → `system/session_state_changed`: `running` → `requires_action` → `running` → `idle`. | Fonte principal do estado do bonequinho (§4.3). |
+| `listSessions` e `includeProgrammatic` | Confirmado, com ressalva | Conversas do VS Code aparecem sem `includeProgrammatic`. **Sem `includeWorktrees: false` entram conversas de outras worktrees** (31 de outra worktree do mesmo repositório, de outra pessoa); com ele, exatamente as 23 de `orbit-gabriel`. | Lista da sala com `includeWorktrees: false` + paginação (§4.5). |
 | `getSessionMessages` | Confirmado | 164 mensagens de um histórico de 1,4 MB em 25 ms; há históricos de até 224 MB; prompts do VS Code trazem tags `<ide_opened_file>`. | Carregar por partes (`limit`/`offset`), esconder tags da IDE. |
 | Cópia com `persistSession: false` | Confirmado | Nova `session_id`, resposta coerente, nenhum arquivo novo; `/root/orbit-gabriel` e os `.jsonl` originais idênticos (hash). | Disponível para "perguntar sobre uma conversa" sem criar histórico. |
 | Latência pelo túnel | Confirmado | Primeiro evento ~0,3 s após o envio; primeiro texto 1,75 s (após um Read); resposta curta completa ~1,8–1,9 s. | Túnel não pesa. |
 | Retomada por `seq` | Confirmado | Cliente saiu no `seq` 91; o turno terminou 2 s depois sem cliente; reconectando com `lastSeq = 91` vieram 92→204 contíguos (`REPLAY_OK`). | Como no design. |
-| Sobrevivência ao fim do SSH | Confirmado, com ressalva | `setsid nohup` sobrevive ao fim da sessão. `cd X && cmd … &` trava a sessão SSH (subshell segura o canal). | Bootstrap com `(setsid nohup … &)` ou `setsid -f` (§3.2). |
+| Sobrevivência ao fim do SSH | Confirmado, com ressalva | `setsid nohup` sobrevive ao fim da sessão. `cd X && cmd … &` trava a sessão SSH (subshell segura o canal). | Bootstrap com `(setsid nohup … &)` ou `setsid -f` — recomendação ainda não testada (§4.2). |
+| Retomar conversa salva (sem cópia) | Confirmado (revisão final) | `resume: <id>` manteve a mesma `session_id` e o contexto (lembrou "PITANGA"); `permissionMode: 'acceptEdits'` nas opções foi aplicado; sem ele, voltou para `default`. | Sono/despertar e "continuar conversa importada" como no design, reaplicando o modo. |
+| "Permitir nesta conversa" | Confirmado (revisão final) | `allow` + `updatedPermissions` = sugestões com `destination: 'session'`: o mesmo comando (`touch` na pasta de teste) não pediu permissão de novo, e nenhum `.claude/settings.local.json` foi criado. `echo` nem chega ao `canUseTool` (é liberado automaticamente). | Botão "Permitir nesta conversa" viável (§4.4). |
+| Conversas criadas pelo SDK na lista | Confirmado (revisão final) | `listSessions({ dir: <pasta de teste>, includeWorktrees: false })` → 15 com e sem `includeProgrammatic`. | Conversas criadas pelo app aparecem na lista da sala sem opção extra. |
 
 ## 2. O que ficou no servidor
 
@@ -40,18 +43,40 @@ Plano: `docs/superpowers/plans/2026-11-22-fase0-spike.md` · Notas detalhadas: `
 | `~/.escritorio-ia/spike/` | 429 MB | Scripts do spike, `node_modules` (SDK + binário do Claude Code), `server.json`, `server.log`, `state/` |
 | `~/.escritorio-ia/tmp/` | 4 KB | vazio |
 | `/root/escritorio-ia-teste/` | 12 KB | pasta de teste (`CLAUDE.md`, `hello.txt`) |
-| `~/.claude/projects/-root-escritorio-ia-teste/` | 3,4 MB | 13 conversas de teste gravadas pelo próprio Claude Code |
+| `~/.claude/projects/-root-escritorio-ia-teste/` | ~3,5 MB | conversas de teste gravadas pelo próprio Claude Code |
 
-Nada mais foi alterado: nenhum processo do spike ficou rodando; o plano gravado em `~/.claude/plans/` pelo teste do modo Plano e o arquivo `criado-pelo-spike.txt` foram apagados. No Windows ficaram `%LOCALAPPDATA%\escritorio-ia-spike\` (auxiliar de senha, sem a senha) e `spikes/fase0/.state/known_hosts` (fora do git).
+Em `/root/orbit-gabriel` nenhum arquivo mudou e os históricos originais ficaram idênticos (hash). Como em qualquer uso do Claude Code, o estado dele em `~/.claude` (por exemplo `~/.claude.json` e o histórico da pasta de teste) foi atualizado a cada conversa; no teste da cópia, os hooks e servidores MCP configurados para o projeto foram carregados, como aconteceria no VS Code. Nenhum processo do spike ficou rodando (conferido também com `pgrep -af 'node .*\.mjs'` e pelo diretório de trabalho dos processos). O plano gravado em `~/.claude/plans/` pelo teste do modo Plano e os arquivos de teste `criado-pelo-spike.txt` e `spike-allow.txt` foram apagados. No Windows ficaram `%LOCALAPPDATA%\escritorio-ia-spike\` (auxiliar de senha, sem a senha) e `spikes/fase0/.state/known_hosts` (fora do git).
 
-## 3. Mudanças propostas no design
+## 3. Nota de segurança
+
+A senha de root aparece no histórico local desta conversa do Claude Code (na mensagem em que foi enviada e nos comandos que exportaram `ESCRITORIO_SSH_PW`), em `%USERPROFILE%\.claude\projects\…` no Windows. Ela não está no repositório, nos logs do spike nem no servidor. Recomendação: trocar a senha de root quando for possível combinar com as outras pessoas que usam a VPS, ou apagar o histórico desta conversa ao final. No app, a senha fica só na memória (e, se o usuário marcar "lembrar", criptografada pelo Windows).
+
+## 4. Mudanças propostas no design
 
 1. **§5.2 Senha — auxiliar em caminho ASCII.** O `ssh.exe` do Windows não executa `SSH_ASKPASS` de caminho com espaço ou acento. O app instala o auxiliar em `%LOCALAPPDATA%\escritorio-ia\askpass\` e passa a senha ao processo `ssh` só pelo ambiente (variável lida pelo auxiliar) — mecanismo provado no spike.
-2. **§5.2 Bootstrap — iniciar o serviço sem prender a sessão.** Usar `(setsid nohup node … >> log 2>&1 < /dev/null &)` ou `setsid -f`; a forma `cd X && cmd &` trava a conexão até o tempo limite.
+2. **§5.2 Bootstrap — iniciar o serviço sem prender a sessão.** Usar `(setsid nohup node … >> log 2>&1 < /dev/null &)` ou `setsid -f`; a forma `cd X && cmd &` trava a conexão até o tempo limite. *(Recomendação ainda não testada — validar no instalador da Fase 1.)*
 3. **§5.1/§7 Estados — usar `session_state_changed`.** `running` = trabalhando; `requires_action` = esperando o usuário (distinguir permissão × pergunta × plano pelo `toolName` do `canUseTool` pendente: `AskUserQuestion`, `ExitPlanMode` ou outro); `idle` após `result` = terminou; `result` com `is_error` = erro.
-4. **§5.1/§9 Permissões — dois botões de "permitir".** As sugestões do SDK para Bash gravam regra em `.claude/settings.local.json` do projeto (`destination: 'localSettings'`), igual ao "sempre permitir" do VS Code. O cartão oferece **Permitir**, **Permitir nesta conversa** (sugestões reescritas para `destination: 'session'`) e **Sempre neste projeto** (sugestões originais), além de **Negar** com motivo. "Pular permissões" fica oculto quando o serviço roda como root.
+4. **§5.1/§9 Permissões — dois botões de "permitir".** As sugestões do SDK para Bash gravam regra em `.claude/settings.local.json` do projeto (`destination: 'localSettings'`), igual ao "sempre permitir" do VS Code. O cartão oferece **Permitir**, **Permitir nesta conversa** (sugestões reescritas para `destination: 'session'` — testado) e **Sempre neste projeto** (sugestões originais — mesmo mecanismo, não testado para não gravar regra num projeto real), além de **Negar** com motivo. "Pular permissões" fica oculto quando o serviço roda como root.
 5. **§5.1/§6 fluxo 8 — conversas antigas.** `listSessions({ dir, includeWorktrees: false })` (sem isso aparecem conversas de outras pessoas das worktrees vizinhas), com paginação; históricos grandes carregados do fim para o começo com `getSessionMessages({ limit, offset })`; tags de contexto da IDE (`<ide_opened_file>`…) escondidas ou mostradas como etiqueta.
 6. **§5.1 Log de eventos — compactar deltas.** Uma resposta longa gera ~200 eventos; depois do `result`, o serviço pode descartar os `stream_event` do turno e manter só as mensagens finais.
 7. **§5.4 Chat — mostrar o modelo real por mensagem.** O modo Plano pode trocar o modelo sozinho (Haiku → Sonnet); o seletor mostra o modelo escolhido e cada resposta mostra o que de fato respondeu.
 
 Já aplicado durante o spike: correção de que `/root/orbit-gabriel` é uma **worktree git** (branch `dev-gabriel`) de um repositório com worktrees de outras pessoas (§3, §8, §9 do design).
+
+## 5. Requisitos herdados da revisão final (para os planos da Fase 1)
+
+- **Auxiliar de senha:** passar `-o PreferredAuthentications=password -o KbdInteractiveAuthentication=no` e fazer o
+  auxiliar conferir o texto do pedido (só responder a pedido de senha do host esperado) — senão uma senha errada pode
+  custar mais de uma tentativa via keyboard-interactive.
+- **Túnel local:** encerrar o `ssh.exe -N` em qualquer falha (try/finally); não deixar túnel autenticado órfão.
+- **Serviço — antes da autenticação:** comparar o token sem lançar exceção (comparar bytes, não tamanho de string),
+  tratar `ws.on('error')`, tempo limite para o `hello`, `maxPayload` pequeno — qualquer processo local da VPS
+  compartilhada alcança a porta de loopback.
+- **Serviço — arquivos:** gravar `server.json` em arquivo temporário com `0600` e renomear (o `mode` do `writeFile`
+  não vale para arquivo que já existe).
+- **Protocolo:** registrar a resolução de cada pedido como evento (senão um cliente que reconecta revê um pedido já
+  respondido); respeitar o `signal` do `canUseTool` (pedido cancelado depois de Parar); log de eventos em disco para
+  retomar depois de reinício do serviço.
+- **Instalação:** enviar lockfile e usar `npm ci --ignore-scripts` (sem scripts de instalação como root na VPS).
+- **Limpeza:** checagem de processos órfãos ampla (qualquer `node` do app e processos com diretório em
+  `~/.escritorio-ia`), não só por nome de arquivo.

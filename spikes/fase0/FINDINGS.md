@@ -87,16 +87,15 @@
 ## Task 5 — conversas antigas (`/root/orbit-gabriel`)
 
 - **Correção:** `/root/orbit-gabriel` **é uma worktree git** (branch `dev-gabriel`) do repositório
-  `/root/OrbitSender-OrbitChat`; o `.git` é um arquivo (`gitdir: …/worktrees/orbit-gabriel`), por isso a checagem
-  `[ -d .git ]` de 2026-11-22 disse "não é git". Outras worktrees do mesmo repositório: `orbit-integ`
-  (`dev-integracao`), `orbit-jonas` (`dev-jonas`), `orbit-jonas-devs/blog` — de outras pessoas.
+  um repositório em `/root`; o `.git` é um arquivo (`gitdir: …/worktrees/orbit-gabriel`), por isso a checagem
+  `[ -d .git ]` de 2026-11-22 disse "não é git". O mesmo repositório tem outras worktrees, de outras pessoas.
 - **`listSessions({ dir })` inclui as outras worktrees por padrão:** com `dir: '/root/orbit-gabriel'` vieram 50
-  (limite) sessões, 19 de `/root/orbit-gabriel` e 31 de `/root/orbit-jonas`. Com **`includeWorktrees: false`**
+  (limite) sessões, 19 de `/root/orbit-gabriel` e 31 de outra worktree (de outra pessoa). Com **`includeWorktrees: false`**
   vieram exatamente as **23** sessões de `/root/orbit-gabriel` (= 23 arquivos `.jsonl` na pasta de histórico).
   → a lista de importação da sala deve usar `includeWorktrees: false` (não mostrar conversas de outras pessoas).
 - `includeProgrammatic: true` não acrescentou nada: as conversas do VS Code aparecem na lista padrão.
 - Campos de `SDKSessionInfo`: `sessionId, summary, lastModified, fileSize, customTitle, firstPrompt, gitBranch, cwd,
-  tag, createdAt, archived`. `customTitle` traz os nomes dados no VS Code (ex.: "Github", "API EXTERNA").
+  tag, createdAt, archived`. `customTitle` traz os nomes dados às conversas no VS Code.
 - **Históricos grandes:** arquivos de 1,4 MB a **224 MB**. A importação precisa paginar (`getSessionMessages` tem
   `limit`/`offset`) e mostrar o fim da conversa primeiro.
 - `getSessionMessages` (1,4 MB): 164 mensagens (52 `user`, 112 `assistant`) em 25 ms; chaves `type, uuid, session_id,
@@ -128,3 +127,15 @@
 - **Desconectar e retomar:** cliente saiu no `seq` 91 (no meio da contagem); o servidor registrou
   `client disconnected` às 02:35:37.662 e `result success` às 02:35:39.687, sem cliente conectado; reconectando com
   `lastSeq = 91`, chegaram os eventos 92→204 contíguos até o `result` → `REPLAY_OK`.
+
+## Revisão final — testes complementares (pasta de teste)
+
+- **Retomar sem cópia:** `resume: <id>` → mesma `session_id`, contexto preservado ("PITANGA"), `permissionMode` das
+  opções aplicado (`acceptEdits`); sem passar o modo, a sessão volta em `default`.
+- **"Permitir nesta conversa":** `allow` + `updatedPermissions` (sugestões com `destination: 'session'`) para
+  `touch spike-allow.txt` → a segunda execução idêntica não chamou `canUseTool`; nenhum `.claude/settings.local.json`
+  criado. `echo …` é liberado automaticamente (não chega ao `canUseTool`); o Haiku às vezes acrescenta `&& ls -l …`
+  ao comando pedido.
+- **Lista de conversas criadas pelo SDK:** `listSessions({ dir: TEST_DIR, includeWorktrees: false })` → 15 com e sem
+  `includeProgrammatic`.
+- **Processos:** nenhum `node … .mjs` e nenhum processo com diretório em `~/.escritorio-ia` depois dos testes.
