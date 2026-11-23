@@ -9,8 +9,10 @@ import { AgentManager } from '../src/agentManager.js';
 import { AgentStore } from '../src/agentStore.js';
 import { EventLog } from '../src/eventLog.js';
 import { createFakeSdk } from './helpers/fakeSdk.js';
+import { sdkResult, sdkStateChanged } from './helpers/sdkFixtures.js';
 
 const CWD = path.resolve('/srv/projeto');
+const RESTARTED = 'O serviço foi reiniciado; o trabalho em andamento foi interrompido.';
 const cleanups: Array<() => Promise<void>> = [];
 
 afterEach(async () => {
@@ -98,6 +100,42 @@ describe('AgentManager', () => {
     manager.get('a1').send('segue');
     await until(() => fake.queries.length === 1);
     expect(fake.queries[0]!.options.resume).toBe('sess-1');
+  });
+
+  it('shutdown with work in progress leaves the restart notice and the next start resumes the session', async () => {
+    const { fake, manager, make } = setup();
+    fake.onTurn(async (turn) => {
+      turn.emit(sdkStateChanged('running'));
+      if (turn.text === 'trabalhe') await turn.waitForInterrupt(); // turno longo, ainda em andamento no encerramento
+      else turn.emit(sdkResult('success', 'pronto'));
+    });
+    const busy = (await manager.create({ ...input, name: 'Ocupado' })).agentId;
+    const idle = (await manager.create({ ...input, name: 'Parado' })).agentId;
+    manager.get(busy).send('trabalhe');
+    manager.get(idle).send('oi');
+    await until(() => manager.get(busy).summary.sessionId !== null && manager.get(idle).summary.state === 'idle');
+    const sessionId = manager.get(busy).summary.sessionId;
+    expect(manager.get(busy).activeTurn).toBe(true);
+
+    await manager.shutdown();
+
+    const next = make();
+    cleanups.unshift(() => next.shutdown()); // antes de a pasta de dados ser apagada
+    next.restore();
+    const events = (agentId: string) => next.since(agentId, 0).map((e) => e.event);
+    expect(events(busy).slice(-2)).toEqual([
+      { type: 'notice', level: 'warn', code: 'service_restarted', message: RESTARTED },
+      { type: 'state', state: 'sleeping' },
+    ]);
+    expect(events(busy).filter((e) => e.type === 'notice')).toHaveLength(1); // o restore não repete o aviso
+    expect(events(idle).some((e) => e.type === 'notice')).toBe(false); // parado: dorme sem aviso
+    expect(events(idle).at(-1)).toEqual({ type: 'state', state: 'sleeping' });
+    expect(next.get(busy).summary.state).toBe('sleeping');
+
+    next.get(busy).send('segue');
+    expect(fake.queries).toHaveLength(3);
+    expect(fake.queries[2]!.options.resume).toBe(sessionId);
+    await until(() => next.get(busy).summary.state === 'idle');
   });
 
   it('restore of an idle agent sleeps in memory without new events', async () => {

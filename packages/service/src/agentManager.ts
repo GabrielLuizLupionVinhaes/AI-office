@@ -19,7 +19,10 @@ export interface CreateInput {
   resume?: { sessionId: string; fork: boolean };
 }
 
-const RESTARTED = 'O serviço foi reiniciado; o trabalho em andamento foi interrompido.';
+const RESTART_NOTICE: AgentEvent = {
+  type: 'notice', level: 'warn', code: 'service_restarted',
+  message: 'O serviço foi reiniciado; o trabalho em andamento foi interrompido.',
+};
 
 /** Um log que avisa o gerente de cada evento gravado (do agente, dos pedidos ou da importação). */
 class NotifyingLog extends EventLog {
@@ -49,7 +52,7 @@ export class AgentManager {
       log.load();
       const last = this.lastState(log);
       if (!record.closed && (last === 'working' || last === 'waiting')) {
-        log.append({ type: 'notice', level: 'warn', code: 'service_restarted', message: RESTARTED });
+        log.append(RESTART_NOTICE);
         log.append({ type: 'state', state: 'sleeping' });
       }
       this.register(record, log, true);
@@ -116,7 +119,14 @@ export class AgentManager {
   }
 
   async shutdown(): Promise<void> {
-    for (const { agent } of this.agents.values()) agent.sleep();
+    for (const { agent, log } of this.agents.values()) {
+      try {
+        // Trabalho interrompido pelo encerramento: o aviso fica no log (o restore vê `sleeping` e não o repete).
+        if (agent.activeTurn || agent.summary.pending.length > 0) log.append(RESTART_NOTICE);
+      } finally {
+        agent.sleep(); // o processo fecha mesmo se o aviso não puder ser gravado
+      }
+    }
     this.persist();
   }
 
