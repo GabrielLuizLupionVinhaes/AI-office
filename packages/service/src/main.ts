@@ -17,7 +17,12 @@ export class AlreadyRunningError extends Error {}
 
 export interface RunServiceOptions {
   home: string; sdk: SdkAdapter; idleTimeoutMs?: number; heartbeatMs?: number; isRoot?: boolean;
+  /** Se o pid vivo do server.json é este serviço (padrão: `isServiceProcess` com a pasta `<home>/service/app`). */
+  isOurService?: (pid: number) => boolean;
 }
+
+/** O que o /proc do Linux diz de um processo. */
+export interface ProcessInfo { args: string[]; cwd: string }
 
 const IDLE_TIMEOUT_MS = 1_800_000;
 const HEARTBEAT_MS = 10_000;
@@ -34,7 +39,39 @@ function pidAlive(pid: unknown): boolean {
   }
 }
 
-function readRunningPid(file: string): number | null {
+function readLinuxProcess(pid: number): ProcessInfo | null {
+  try {
+    const args = fs.readFileSync(`/proc/${pid}/cmdline`, 'utf8').split('\0').filter((arg) => arg !== '');
+    return { args, cwd: fs.readlinkSync(`/proc/${pid}/cwd`) };
+  } catch {
+    return null; // já saiu, ou é de outro usuário (o cwd só é legível pelo dono e pelo root)
+  }
+}
+
+/**
+ * Se um pid vivo é o serviço desta instalação. No Linux, só se roda `service.mjs` com a pasta do app como
+ * diretório atual: um pid do server.json reaproveitado por outro programa não conta. Fora do Linux não há /proc
+ * para conferir, e basta o pid estar vivo.
+ */
+export function isServiceProcess(
+  pid: number, appDir: string, platform: NodeJS.Platform = process.platform,
+  read: (pid: number) => ProcessInfo | null = readLinuxProcess,
+): boolean {
+  if (platform !== 'linux') return true;
+  const info = read(pid);
+  return info !== null && info.cwd === appDir && info.args.some((arg) => path.posix.basename(arg) === 'service.mjs');
+}
+
+/** O caminho sem links simbólicos, como o kernel mostra o cwd; o próprio caminho se ainda não existir. */
+function realDir(dir: string): string {
+  try {
+    return fs.realpathSync(dir);
+  } catch {
+    return dir;
+  }
+}
+
+function readRunningPid(file: string, isOurService: (pid: number) => boolean): number | null {
   let info: unknown;
   try {
     info = JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -42,7 +79,8 @@ function readRunningPid(file: string): number | null {
     return null; // ausente ou ilegível: não há instância
   }
   const pid = (info as { pid?: unknown } | null)?.pid;
-  return pidAlive(pid) ? (pid as number) : null;
+  // Vivo mas de outro programa (pid reaproveitado): o server.json é velho e será substituído.
+  return pidAlive(pid) && isOurService(pid as number) ? (pid as number) : null;
 }
 
 /** Versão instalada do SDK: o pacote não exporta o package.json, então sobe da entrada principal até ele. */
@@ -72,7 +110,8 @@ export async function runService(opts: RunServiceOptions): Promise<{ port: numbe
   fs.chmodSync(serviceDir, PRIVATE_DIR); // também a pasta de uma instalação anterior, criada aberta
 
   const serverFile = path.join(serviceDir, 'server.json');
-  const livePid = readRunningPid(serverFile);
+  const appDir = path.join(serviceDir, 'app');
+  const livePid = readRunningPid(serverFile, opts.isOurService ?? ((pid) => isServiceProcess(pid, realDir(appDir))));
   if (livePid !== null) throw new AlreadyRunningError(`O serviço já está rodando (pid ${livePid}).`);
 
   const logFile = path.join(logsDir, 'service.log');

@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import WebSocket from 'ws';
 import { PROTOCOL_VERSION, type AgentSummary, type ClientRequest, type ServiceMessage } from '@escritorio-ia/protocol';
 import { writeJsonAtomic } from '../src/files.js';
-import { AlreadyRunningError, runService, sdkVersion } from '../src/main.js';
+import { AlreadyRunningError, isServiceProcess, runService, sdkVersion } from '../src/main.js';
 import { createFakeSdk } from './helpers/fakeSdk.js';
 
 const tmpDirs: string[] = [];
@@ -117,7 +117,29 @@ describe('runService', () => {
   it('a second runService on the same home throws AlreadyRunningError', async () => {
     const home = tmp();
     await start(home);
-    await expect(runService({ home, sdk: createFakeSdk().sdk, isRoot: false })).rejects.toBeInstanceOf(AlreadyRunningError);
+    // O "serviço" aqui é o processo dos testes, que não roda service.mjs: a identidade é injetada.
+    const second = runService({ home, sdk: createFakeSdk().sdk, isRoot: false, isOurService: (pid) => pid === process.pid });
+    await expect(second).rejects.toBeInstanceOf(AlreadyRunningError);
+  });
+
+  it('replaces a server.json whose live pid belongs to another program', async () => {
+    const home = tmp();
+    const file = path.join(home, 'service', 'server.json');
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, JSON.stringify({ pid: process.pid, port: 1, token: 'velho' })); // pid vivo, reaproveitado
+    const checked: number[] = [];
+    const service = await runService({
+      home, sdk: createFakeSdk().sdk, heartbeatMs: 50, isRoot: false,
+      isOurService: (pid) => {
+        checked.push(pid);
+        return false;
+      },
+    });
+    stops.push(service.stop);
+    expect(checked).toEqual([process.pid]);
+    const info = JSON.parse(fs.readFileSync(file, 'utf8'));
+    expect(info.port).toBe(service.port);
+    expect(info.token).toMatch(/^[0-9a-f]{64}$/);
   });
 
   it('replaces a stale server.json whose pid is not alive', async () => {
@@ -167,6 +189,25 @@ describe('runService', () => {
     expect(fs.existsSync(file)).toBe(true);
     await service.stop();
     expect(fs.existsSync(file)).toBe(false);
+  });
+});
+
+describe('isServiceProcess', () => {
+  const APP = '/root/.escritorio-ia/service/app';
+  const proc = (args: string[], cwd: string) => () => ({ args, cwd });
+
+  it('on Linux, accepts only service.mjs running from the app directory', () => {
+    const node = '/root/.escritorio-ia/runtime/node/bin/node';
+    expect(isServiceProcess(42, APP, 'linux', proc([node, 'service.mjs'], APP))).toBe(true);
+    expect(isServiceProcess(42, APP, 'linux', proc(['node', `${APP}/service.mjs`], APP))).toBe(true);
+    expect(isServiceProcess(42, APP, 'linux', proc([node, 'service.mjs'], '/srv/outro'))).toBe(false);
+    expect(isServiceProcess(42, APP, 'linux', proc(['python3', '-m', 'http.server'], APP))).toBe(false);
+    expect(isServiceProcess(42, APP, 'linux', proc(['node', 'service.mjs.bak'], APP))).toBe(false);
+    expect(isServiceProcess(42, APP, 'linux', () => null)).toBe(false); // /proc ilegível: outro usuário, ou já saiu
+  });
+
+  it('outside Linux, a live pid is enough', () => {
+    expect(isServiceProcess(42, APP, 'win32', () => null)).toBe(true);
   });
 });
 
