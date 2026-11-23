@@ -17,3 +17,14 @@
   `StrictHostKeyChecking no` e `UserKnownHostsFile=/dev/null`); o hash do `~/.ssh/config` não mudou.
 - **Impacto na Fase 1:** o app precisa instalar o auxiliar de senha num caminho ASCII sem espaços
   (ex.: `%LOCALAPPDATA%\escritorio-ia\askpass\`), nunca dentro de `Program Files` ou de pastas com acento.
+
+## Task 2 — runtime e SDK no servidor
+
+- Node próprio: `v24.22.3` (latest-v24.x em 2026-11-22), conferido com `sha256sum -c` contra `SHASUMS256.txt`,
+  em `~/.escritorio-ia/runtime/node/`. O Node do sistema (v18.19.1) não foi tocado.
+- `npm install` do SDK `0.3.330` + `ws` `8.23.0`: 106 pacotes em ~6 s (acesso ao registry OK).
+- O SDK trouxe o binário nativo `node_modules/@anthropic-ai/claude-agent-sdk-linux-x64/claude` → `2.1.330 (Claude Code)`;
+  não precisa de `claude` no PATH nem do binário da extensão do VS Code.
+- Envio do pacote: `tar.exe` do Windows (bsdtar) com `--format=ustar`, pelo stdin do ssh. O `tar` do Git (GNU/MSYS)
+  não serve porque interpreta `C:` em `-C` como host remoto.
+- Em `/root` só apareceu `.escritorio-ia`.

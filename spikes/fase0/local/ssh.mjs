@@ -91,8 +91,20 @@ export function openTunnel(localPort, remotePort) {
   return spawn(SSH_EXE, args, { env, windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] });
 }
 
+const shellQuote = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
+
+export function runRemoteNode(script, args = [], { timeoutMs } = {}) {
+  const command =
+    'cd ~/.escritorio-ia/spike && PATH=$HOME/.escritorio-ia/runtime/node/bin:$PATH node ' +
+    [script, ...args].map(shellQuote).join(' ');
+  return runSsh(command, { timeoutMs });
+}
+
 async function main(argv) {
-  const result = await runSsh(argv.join(' '));
+  const result =
+    argv[0] === '--node'
+      ? await runRemoteNode(argv[1], argv.slice(2), { timeoutMs: 600000 })
+      : await runSsh(argv.join(' '));
   process.stdout.write(result.stdout);
   process.stderr.write(result.stderr);
   process.exit(result.code);
