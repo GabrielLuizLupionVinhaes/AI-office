@@ -15,7 +15,9 @@ export interface AgentRecord {
 
 export interface AgentDeps {
   record: AgentRecord; log: EventLog; sdk: SdkAdapter; idleTimeoutMs: number;
-  onChange: (agent: Agent) => void; isRoot: boolean;
+  onChange: (agent: Agent) => void;
+  /** Sem efeito na Fase 1: bypassPermissions é recusado em qualquer host. */
+  isRoot: boolean;
   /** Começa em `sleeping` (agente restaurado), sem gravar evento de estado. */
   startAsleep?: boolean;
 }
@@ -46,7 +48,6 @@ export class Agent {
   private readonly sdk: SdkAdapter;
   private readonly idleTimeoutMs: number;
   private readonly onChange: (agent: Agent) => void;
-  private readonly isRoot: boolean;
   private readonly broker: RequestBroker;
   private run: Run | null = null;
   private busy = false; // atividade em andamento
@@ -61,7 +62,6 @@ export class Agent {
     this.sdk = deps.sdk;
     this.idleTimeoutMs = deps.idleTimeoutMs;
     this.onChange = deps.onChange;
-    this.isRoot = deps.isRoot;
     this.rest = deps.record.closed ? 'closed' : deps.startAsleep ? 'sleeping' : 'idle';
     this.state = this.rest;
     this.broker = new RequestBroker((event) => {
@@ -106,8 +106,9 @@ export class Agent {
   }
 
   async setMode(mode: PermissionModeId): Promise<void> {
-    if (mode === 'bypassPermissions' && this.isRoot) {
-      throw new ServiceError('bad_request', 'O modo bypassPermissions não é permitido com o serviço rodando como root.');
+    // Fase 1: o serviço roda como root num servidor compartilhado; pular permissões não é aceito em host nenhum.
+    if (mode === 'bypassPermissions') {
+      throw new ServiceError('bad_request', 'O modo bypassPermissions não é aceito nesta fase.');
     }
     this.record.permissionMode = mode;
     await this.applySettings(this.run?.query.setPermissionMode(mode));

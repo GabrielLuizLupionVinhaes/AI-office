@@ -268,21 +268,19 @@ describe('Agent', () => {
     expect(saved.at(-1)).toMatchObject({ model: 'sonnet', permissionMode: 'plan' });
   });
 
-  it('setMode rejects bypassPermissions when running as root', async () => {
-    const root = setup({ isRoot: true });
-    root.agent.send('oi');
-    await until(stateIs(root.agent, 'idle'), 'fim do turno');
+  it('setMode rejects bypassPermissions on root and non-root hosts (phase 1)', async () => {
+    for (const isRoot of [true, false]) {
+      const { agent, fake, events } = setup({ isRoot });
+      agent.send('oi');
+      await until(stateIs(agent, 'idle'), 'fim do turno');
 
-    const attempt = root.agent.setMode('bypassPermissions');
-    await expect(attempt).rejects.toBeInstanceOf(ServiceError);
-    await expect(attempt).rejects.toMatchObject({ code: 'bad_request' });
-    expect(root.agent.record.permissionMode).toBe('default');
-    expect(root.fake.queries[0]!.calls.setPermissionMode).toEqual([]);
-    expect(root.events().some((e) => e.type === 'settings')).toBe(false);
-
-    const user = setup({ isRoot: false });
-    await user.agent.setMode('bypassPermissions');
-    expect(user.agent.record.permissionMode).toBe('bypassPermissions');
+      const attempt = agent.setMode('bypassPermissions');
+      await expect(attempt).rejects.toBeInstanceOf(ServiceError);
+      await expect(attempt).rejects.toMatchObject({ code: 'bad_request' });
+      expect(agent.record.permissionMode).toBe('default');
+      expect(fake.queries[0]!.calls.setPermissionMode).toEqual([]);
+      expect(events().some((e) => e.type === 'settings')).toBe(false);
+    }
   });
 
   it('interrupt cancels a pending request', async () => {
