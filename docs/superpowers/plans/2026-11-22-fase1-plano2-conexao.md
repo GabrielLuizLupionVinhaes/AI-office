@@ -277,7 +277,7 @@ Regras dos scripts (bash, `set -euo pipefail`; só escrevem em `~/.escritorio-ia
   - `glibc` (primeira linha de `ldd --version`, só a versão, ou `null`);
   - `runtimeVersion` (`~/.escritorio-ia/runtime/node/bin/node -v`, ou `null`);
   - `installedVersion` (`version` de `~/.escritorio-ia/service/app/package.json`, ou `null`);
-  - `running`: `server.json` existe e o `pid` responde a `kill -0`;
+  - `running`: `server.json` existe, o `pid` responde a `kill -0`, `/proc/<pid>/cmdline` contém `service.mjs` e `/proc/<pid>/cwd` aponta para `$HOME/.escritorio-ia/service/app` — o número pode ter sido reaproveitado por outro processo da VPS compartilhada;
   - `server`: `port`, `token` e `serviceVersion` de `server.json`, se estiver rodando;
   - `activeTurns`: de `state.json`.
 
@@ -286,7 +286,7 @@ Regras dos scripts (bash, `set -euo pipefail`; só escrevem em `~/.escritorio-ia
   1. **Recusa** arquitetura fora de `x86_64`/`aarch64` ou glibc < 2.28, imprimindo `ESCRITORIO_ERROR unsupported <motivo>` e saindo com código 3.
   2. **Node:** se o runtime não for `v24.22.3`, baixa `node-v24.22.3-linux-<x64|arm64>.tar.xz` e o `SHASUMS256.txt` da mesma pasta, confere com `sha256sum -c` e troca a pasta.
   3. **Pacote novo:** extrai o stdin para `service/app.new` e roda ali `npm ci --omit=dev --ignore-scripts` com o `PATH` do runtime.
-  4. **Para o serviço antigo**, se estiver rodando: `kill` no `pid`, espera até 10 s.
+  4. **Para o serviço antigo** só se ele passar na mesma checagem de identidade do `status.sh`: `kill` no `pid` e espera até 10 s. Nunca mata outro processo. Se não conseguir ler o `pid` do `server.json`, não apaga o arquivo e sai com `ESCRITORIO_ERROR install_failed <motivo>`.
   5. **Troca as pastas:** `app` → `app.old` (apaga a `app.old` anterior) e `app.new` → `app`.
   6. **Inicia** com o comando das Global Constraints.
   7. **Espera** até 15 s por um `server.json` com `pid` vivo e imprime `ESCRITORIO_STATUS` (mesmo formato do `status.sh`).
@@ -297,6 +297,7 @@ Regras dos scripts (bash, `set -euo pipefail`; só escrevem em `~/.escritorio-ia
     - `both scripts pass bash -n` — `execFileSync('bash', ['-n', arquivo])`; o teste é pulado se `bash` não existir;
     - `install.sh pins node v24.22.3 and verifies SHASUMS256`;
     - `install.sh starts the service in a subshell with setsid nohup and stdin from /dev/null`;
+    - `scripts only treat a pid as the service when cmdline has service.mjs and cwd is the app dir` (confere a checagem de `/proc/<pid>/cmdline` e `/proc/<pid>/cwd` nos dois scripts);
     - `scripts only write under ~/.escritorio-ia` — nenhum `>`, `rm`, `mv` ou `mkdir` fora de caminhos que começam com `$HOME/.escritorio-ia` ou `"$BASE`;
     - `parseStatusOutput reads the ESCRITORIO_STATUS line and ignores other output`.
   - `bundle.test.ts`:
@@ -388,6 +389,7 @@ Regras:
 ```ts
 export interface ServiceClientEvents {
   event(envelope: EventEnvelope): void; agent(summary: AgentSummary): void; welcome(agents: AgentSummary[]): void; closed(reason: string): void;
+  resync(agentId: string): void;              // o log do serviço ficou atrás do cursor (queda forte): recarregar o histórico
 }
 export class ServiceClient {
   constructor(opts: { url: string; token: string; cursors: Map<string, number>; requestTimeoutMs?: number; WebSocketImpl?: typeof WebSocket });
@@ -402,6 +404,7 @@ export class ServiceRequestError extends Error { constructor(public code: string
 
 Regras:
 - **`hello`:** envia os `cursors` atuais.
+- **Cursor à frente do serviço:** se o `welcome` trouxer um agente com `lastSeq` menor que o cursor guardado (log perdido numa queda forte), o cliente zera o cursor desse agente e emite `resync(agentId)`.
 - **Envelopes:** um envelope com `seq` menor ou igual ao cursor do agente é ignorado (proteção contra repetição); os demais atualizam o cursor e são emitidos.
 - **Requests:** expiram em `requestTimeoutMs` (padrão 30 000) com `ServiceRequestError('timeout')`.
 - **Fechamento:** pendências são rejeitadas com `ServiceRequestError('disconnected')`, e o evento `closed` é emitido.
@@ -412,6 +415,7 @@ Regras:
   - `drops envelopes at or below the cursor`;
   - `rejects requests after the socket closes`;
   - `fails fast with a wrong token`;
+  - `resets a cursor ahead of the service and emits resync`;
   - `request times out`.
 - [ ] **Step 2–4: falhar, implementar, passar.**
 - [ ] **Step 5: Commit** — `git commit -m "feat(connection): cliente do protocolo com cursores"`.

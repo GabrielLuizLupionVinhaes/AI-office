@@ -330,6 +330,7 @@ export interface EscritorioApi {
           request<T = unknown>(key: AgentKey, request: ClientRequest): Promise<T>;   // repassa ao ServiceClient do servidor
           subscribe(key: AgentKey, fn: (e: EventEnvelope) => void): () => void;
           onAgentSummary(fn: (key: AgentKey, s: AgentSummary) => void): () => void;
+          onResync(fn: (key: AgentKey) => void): () => void;                         // repassa o resync do ServiceClient
           setFocused(key: AgentKey | null): void };                                    // chat visível (para os avisos)
   onOpenChat(fn: (officeAgentId: number) => void): () => void;                         // aviso clicado / agente recém-lançado
 }

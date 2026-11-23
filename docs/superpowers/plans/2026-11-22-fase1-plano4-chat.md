@@ -89,7 +89,7 @@ Regras do redutor:
   - `assistant_delta` anexa texto ao item `assistant` com o mesmo `messageId`; se ele não existir, cria um com `streaming: true`;
   - `messageId` vazio anexa ao último item `assistant` com `streaming: true`, ou cria um.
 - **Resposta final:** `assistant_message` substitui o texto pelo dos blocos `text`, preenche `thinking` e `model`, marca `streaming: false` e cria um item `tool` por bloco `tool_use`, registrando os ids em `toolUseIds`.
-- **`tool_result`:** preenche o `result` do item `tool` com o mesmo id; se o item não existir, cria um `tool` com `name: 'desconhecida'`.
+- **`tool_result`:** preenche o `result` do item `tool` com o mesmo id; se o item não existir (resultado de um subagente), o evento é ignorado.
 - **Pedidos:** `request` cria um item `request`; `request_resolved` preenche o `outcome` dele.
 - **Itens de rodapé:** `turn_end` cria o item `turn`, marca `streaming: false` no que estiver em andamento e tira o `queued` das mensagens; `notice` cria o item `notice`.
 - **Cabeçalho:** `settings` atualiza `model`/`mode`; `context` atualiza `usedTokens`; `state` atualiza `state`.
@@ -97,6 +97,7 @@ Regras do redutor:
 
 O hook:
 - na montagem, chama `agent.history(null, 200)` e assina os eventos ao vivo;
+- ao receber `chat.onResync` do agente, volta ao estado inicial e recarrega o histórico;
 - `loadOlder` busca `agent.history(firstSeq, 200)`;
 - o `hostInfo` vem de `host.info`, com cache por servidor.
 
