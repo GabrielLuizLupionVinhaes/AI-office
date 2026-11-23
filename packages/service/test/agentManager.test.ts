@@ -135,6 +135,20 @@ describe('AgentManager', () => {
     expect({ e: envelopes.length, s: summaries.length }).toEqual(before);
   });
 
+  it('a throwing listener does not break the agent or other listeners', async () => {
+    const { manager } = setup();
+    manager.subscribe({ onEvent: () => { throw new Error('socket fechado'); }, onAgent: () => { throw new Error('socket fechado'); } });
+    const envelopes: EventEnvelope[] = [];
+    const summaries: AgentSummary[] = [];
+    manager.subscribe({ onEvent: (e) => envelopes.push(e), onAgent: (s) => summaries.push(s) });
+    const summary = await manager.create(input);
+    manager.get(summary.agentId).send('oi');
+    await until(() => envelopes.some((e) => e.event.type === 'turn_end') && manager.get(summary.agentId).summary.state === 'idle');
+    expect(envelopes.some((e) => e.event.type === 'user_message')).toBe(true);
+    expect(summaries.some((s) => s.state === 'working')).toBe(true);
+    expect(manager.get(summary.agentId).summary.state).toBe('idle');
+  });
+
   it('close hides the agent from list and persists closed', async () => {
     const { dataDir, manager } = setup();
     const summary = await manager.create(input);

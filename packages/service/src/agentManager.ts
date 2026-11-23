@@ -127,7 +127,10 @@ export class AgentManager {
 
   private makeLog(agentId: string): EventLog {
     return new NotifyingLog(agentId, path.join(this.deps.dataDir, 'agents', agentId), (envelope) => {
-      for (const l of [...this.listeners]) l.onEvent(envelope);
+      for (const l of [...this.listeners]) {
+        // Um ouvinte com defeito (ex.: socket fechado) não pode quebrar o agente nem os outros ouvintes.
+        try { l.onEvent(envelope); } catch { /* isolado de propósito */ }
+      }
     });
   }
 
@@ -155,6 +158,8 @@ export class AgentManager {
 
   private emitAgent(agent: Agent): void {
     const summary = agent.summary;
-    for (const l of [...this.listeners]) l.onAgent(summary);
+    for (const l of [...this.listeners]) {
+      try { l.onAgent(summary); } catch { /* isolado de propósito: ver makeLog */ }
+    }
   }
 }
