@@ -205,8 +205,8 @@ describe('server', () => {
     await waitFor(() => client.messages.length >= 1, 'welcome');
 
     expect(await client.request('c1', { type: 'agent.create', ...newAgent, cwd: root }))
-      .toMatchObject({ type: 'response', id: 'c1', ok: true, result: { agent: { name: 'A' } } });
-    expect(await client.request('l1', { type: 'agent.list' })).toMatchObject({ ok: true, result: { agents: [{ name: 'A' }] } });
+      .toMatchObject({ type: 'response', id: 'c1', ok: true, result: { name: 'A' } });
+    expect(await client.request('l1', { type: 'agent.list' })).toMatchObject({ ok: true, result: [{ name: 'A' }] });
     expect(await client.request('n1', { type: 'agent.send', agentId: 'nope', text: 'x' }))
       .toMatchObject({ ok: false, error: { code: 'not_found' } });
     expect(await client.request('b1', { type: 'agent.create', ...newAgent, cwd: 'relativo' }))

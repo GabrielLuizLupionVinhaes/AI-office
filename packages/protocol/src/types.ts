@@ -72,3 +72,19 @@ export type ServiceMessage =
   | { type: 'event'; envelope: EventEnvelope }
   | { type: 'agent_updated'; agent: AgentSummary }
   | { type: 'error'; code: ErrorCode; message: string };
+
+export interface RequestResultMap {
+  'host.info': HostInfo;
+  'fs.listDirs': DirListing;
+  'sessions.list': { sessions: SessionSummary[]; hasMore: boolean };
+  'agent.list': AgentSummary[];
+  'agent.create': AgentSummary;
+  'agent.send': Record<string, never>;
+  'agent.interrupt': Record<string, never>;
+  'agent.setModel': Record<string, never>;
+  'agent.setMode': Record<string, never>;
+  'agent.respond': Record<string, never>;
+  'agent.history': { events: EventEnvelope[]; hasMore: boolean };
+  'agent.close': Record<string, never>;
+}
+export type RequestResult<T extends ClientRequest['type']> = RequestResultMap[T];

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseClientMessage } from '../src/index.js';
+import { parseClientMessage, type ClientRequest, type RequestResultMap } from '../src/index.js';
 
 const req = (request: unknown) => ({ type: 'request', id: '1', request });
 
@@ -47,5 +47,17 @@ describe('parseClientMessage', () => {
   it('rejects history limit above 500', () => {
     const r = parseClientMessage(req({ type: 'agent.history', agentId: 'a', beforeSeq: null, limit: 501 }));
     expect(r.ok).toBe(false);
+  });
+});
+
+describe('RequestResultMap', () => {
+  it('covers every request type exactly (fails typecheck when a key is missing or extra)', () => {
+    const keys = {
+      'host.info': true, 'fs.listDirs': true, 'sessions.list': true, 'agent.list': true, 'agent.create': true,
+      'agent.send': true, 'agent.interrupt': true, 'agent.setModel': true, 'agent.setMode': true,
+      'agent.respond': true, 'agent.history': true, 'agent.close': true,
+    } satisfies Record<ClientRequest['type'], true>;
+    const same: Record<keyof RequestResultMap, true> = keys;
+    expect(Object.keys(same)).toHaveLength(12);
   });
 });

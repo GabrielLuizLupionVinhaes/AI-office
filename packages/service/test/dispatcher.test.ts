@@ -45,14 +45,14 @@ describe('dispatcher', () => {
     expect(await dispatch({ type: 'fs.listDirs', path: root })).toMatchObject({ path: root, dirs: [{ name: 'sub' }] });
     expect(await dispatch({ type: 'sessions.list', dir: root, offset: 0, limit: 10 }))
       .toMatchObject({ sessions: [{ sessionId: 's1', title: 'Antiga' }], hasMore: false });
-    expect(await dispatch({ type: 'agent.list' })).toEqual({ agents: [] });
+    expect(await dispatch({ type: 'agent.list' })).toEqual([]);
 
     const created = (await dispatch({
       type: 'agent.create', name: 'A', cwd: root, model: 'haiku', permissionMode: 'default',
-    })) as { agent: { agentId: string } };
-    const agentId = created.agent.agentId;
+    })) as { agentId: string };
+    const agentId = created.agentId;
     expect(manager.list()).toHaveLength(1);
-    expect(await dispatch({ type: 'agent.list' })).toEqual({ agents: manager.list() });
+    expect(await dispatch({ type: 'agent.list' })).toEqual(manager.list());
 
     expect(await dispatch({ type: 'agent.send', agentId, text: 'oi' })).toEqual({});
     await until(() => manager.get(agentId).summary.state === 'idle' && manager.get(agentId).summary.lastSeq > 3);
