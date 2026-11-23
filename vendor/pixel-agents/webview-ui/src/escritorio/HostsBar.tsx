@@ -78,6 +78,9 @@ export function HostChips({
           <button
             type="button"
             title={chipTitle(h)}
+            data-testid="host-chip"
+            data-host={h.alias}
+            data-state={h.status.state}
             onClick={() => onChip(h)}
             className="flex items-center gap-4 text-xs py-1 px-6 bg-bg border-2 border-border rounded-none cursor-pointer text-text-muted hover:text-text"
           >
@@ -132,8 +135,8 @@ export function HostsBar() {
   if (!api) return null;
   return (
     <>
-      <div className="absolute top-8 left-8 z-20 flex items-center gap-4">
-        <Button size="sm" onClick={() => setRoomsOpen(true)}>
+      <div className="absolute top-8 left-8 z-20 flex items-center gap-4" data-testid="hosts-bar">
+        <Button size="sm" data-testid="rooms-open" onClick={() => setRoomsOpen(true)}>
           Salas
         </Button>
         <HostChips

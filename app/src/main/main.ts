@@ -12,6 +12,7 @@ import {
 import type { Cipher } from '@escritorio-ia/connection';
 import { listDirectories } from '../../../vendor/pixel-agents/server/src/directories.js';
 import { IPC, type IpcResult } from '../shared/channels.js';
+import { createAcceptanceLog, hiddenWindow } from './acceptance.js';
 import { awayText, collectAway, watchAway } from './awaySummary.js';
 import { boot, type BootParts, type Booted } from './boot.js';
 import { createIpc, type Ipc } from './ipc.js';
@@ -19,7 +20,7 @@ import {
   allowFrameNavigation, allowWebPermission, isAllowedNavigation, officeResponseHeaders, originOf, routeNavigation,
   routeWindowOpen,
 } from './navigation.js';
-import { createNotifier, type NotificationText } from './notifications.js';
+import { createNotifier, type NotificationKind, type NotificationText } from './notifications.js';
 import { resolveAppPaths } from './paths.js';
 import { windowSizeOptions } from './windowOptions.js';
 
@@ -27,6 +28,10 @@ const WINDOW_TITLE = 'Escritório de IAs';
 const APP_USER_MODEL_ID = 'br.escritorio-ia.app';
 /** Verificação sem janela na tela: sobe tudo, carrega o escritório escondido, confere e sai. Não conecta a nada. */
 const SMOKE = process.argv.includes('--smoke') || process.env.ESCRITORIO_SMOKE === '1';
+/** Roteiro de aceite (tools/acceptance): a janela nunca aparece, mas o resto é o app normal (conexão automática inclusa). */
+const HIDDEN = hiddenWindow(process.env);
+/** Roteiro de aceite: uma linha por aviso mostrado e por resumo de ausência; null sem ESCRITORIO_ACCEPTANCE_LOG. */
+const acceptanceLog = createAcceptanceLog(process.env);
 const SMOKE_SETTLE_MS = 2_000;
 const SMOKE_TIMEOUT_MS = 60_000;
 const SMOKE_EXIT_GRACE_MS = 20_000;
@@ -76,7 +81,7 @@ function sendToWindow(channel: string, ...args: unknown[]): void {
 }
 
 function focusWindow(): void {
-  if (SMOKE || !win || win.isDestroyed()) return; // a verificação nunca mostra janela
+  if (SMOKE || HIDDEN || !win || win.isDestroyed()) return; // a verificação e o aceite nunca mostram janela
   if (win.isMinimized()) win.restore();
   win.show();
   win.focus();
@@ -111,16 +116,22 @@ function createWindow(officeOrigin: string): BrowserWindow {
     if (!allowFrameNavigation(details.url, details.isMainFrame, officeOrigin)) details.preventDefault();
   });
   window.webContents.setWindowOpenHandler(({ url }) => routeWindowOpen(url, officeOrigin, openExternal));
-  if (!SMOKE) window.once('ready-to-show', () => window.show());
+  if (!SMOKE && !HIDDEN) window.once('ready-to-show', () => window.show());
   window.on('closed', () => {
     if (win === window) win = null;
   });
   return window;
 }
 
-function showNotification(note: NotificationText, onClick: () => void): void {
+function showNotification(
+  note: NotificationText, onClick: () => void, info: { kind: NotificationKind; detail: string },
+): void {
   if (!Notification.isSupported()) return;
   const notification = new Notification({ title: note.title, body: note.body });
+  if (acceptanceLog) {
+    notification.on('show', () => acceptanceLog.notified(info.kind, info.detail));
+    notification.on('failed', (_event, error) => acceptanceLog.notifyFailed(info.kind, error));
+  }
   liveNotifications.add(notification);
   if (liveNotifications.size > MAX_LIVE_NOTIFICATIONS) {
     const oldest = liveNotifications.values().next().value;
@@ -358,7 +369,10 @@ async function start(): Promise<void> {
       hosts: booted.hosts,
       autoConnected: booted.autoConnected,
       compute: async () => awayText(await collectAway(booted.bridge.awayCandidates(), log)),
-      show: (text) => ipc?.showAway(text),
+      show: (text) => {
+        ipc?.showAway(text);
+        acceptanceLog?.away(text);
+      },
       log,
     });
   }

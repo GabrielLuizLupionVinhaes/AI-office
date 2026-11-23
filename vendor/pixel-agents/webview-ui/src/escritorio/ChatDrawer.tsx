@@ -70,7 +70,12 @@ export function ChatDrawer({
   );
 
   return (
-    <div className={`h-full shrink-0 ${rendered || isOpen ? 'flex' : 'hidden'}`}>
+    <div
+      className={`h-full shrink-0 ${rendered || isOpen ? 'flex' : 'hidden'}`}
+      data-testid="chat-drawer"
+      data-agent-key={keyId ?? ''}
+      data-open={isOpen ? 'true' : 'false'}
+    >
       <div
         className="h-full flex justify-start overflow-hidden bg-bg border-l-2 border-border"
         style={{ width: shown ? widthPx : 0, transition: panelTransition }}
@@ -107,7 +112,11 @@ export function ChatDrawer({
             onClose={onClose}
           />
           {error !== null && (
-            <div role="alert" className="flex items-start justify-between gap-8 px-10 py-4 text-xs text-danger border-b border-danger">
+            <div
+              role="alert"
+              className="flex items-start justify-between gap-8 px-10 py-4 text-xs text-danger border-b border-danger"
+              data-testid="chat-error"
+            >
               <span className="min-w-0 break-words">{error}</span>
               <Button variant="ghost" size="icon" onClick={() => setFailure(null)} title="Dispensar">
                 <PixelIcon name="close" />

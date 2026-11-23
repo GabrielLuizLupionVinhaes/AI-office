@@ -48,7 +48,11 @@ function Item({
   switch (item.kind) {
     case 'user':
       return (
-        <div className="self-end max-w-[85%] flex flex-col items-end gap-2">
+        <div
+          className="self-end max-w-[85%] flex flex-col items-end gap-2"
+          data-testid="chat-user"
+          data-queued={item.queued ? 'true' : 'false'}
+        >
           <div className="px-8 py-4 bg-active-bg border border-border text-sm whitespace-pre-wrap break-words">
             {item.text}
           </div>
@@ -59,11 +63,19 @@ function Item({
       // Uma mensagem só com ferramentas não tem texto: os cartões dela vêm logo depois.
       if (item.text === '' && item.thinking.trim() === '') return null;
       return (
-        <div className="flex flex-col gap-4 text-sm">
+        <div
+          className="flex flex-col gap-4 text-sm"
+          data-testid="chat-assistant"
+          data-streaming={item.streaming ? 'true' : 'false'}
+        >
           <ThinkingBlock text={item.thinking} />
-          {item.text !== '' && <MarkdownView text={item.text} />}
+          {item.text !== '' && <MarkdownView text={item.text} testId="assistant-text" />}
           {item.streaming && <span className="text-xs text-text-muted">escrevendo…</span>}
-          {item.model && <span className="text-xs text-text-muted opacity-70">{item.model}</span>}
+          {item.model && (
+            <span className="text-xs text-text-muted opacity-70" data-testid="assistant-model">
+              {item.model}
+            </span>
+          )}
         </div>
       );
     case 'tool':
@@ -72,14 +84,24 @@ function Item({
       return <RequestCard item={item} onRespond={onRespond} />;
     case 'turn':
       return (
-        <div className={`text-xs text-center ${item.isError ? 'text-danger' : 'text-text-muted'}`}>
+        <div
+          className={`text-xs text-center ${item.isError ? 'text-danger' : 'text-text-muted'}`}
+          data-testid="chat-turn"
+          data-error={item.isError ? 'true' : 'false'}
+        >
           {item.isError ? 'concluído com erro em ' : 'concluído em '}
           {formatSeconds(item.durationMs)}s
         </div>
       );
     case 'notice':
       return (
-        <div className={`px-6 py-2 text-xs border-l-2 bg-bg-dark ${NOTICE_COLOR[item.level]}`}>{item.message}</div>
+        <div
+          className={`px-6 py-2 text-xs border-l-2 bg-bg-dark ${NOTICE_COLOR[item.level]}`}
+          data-testid="chat-notice"
+          data-level={item.level}
+        >
+          {item.message}
+        </div>
       );
   }
 }
@@ -128,6 +150,7 @@ export function MessageList({ items, firstSeq, hasMoreHistory, loadError, onLoad
       ref={ref}
       role="log"
       aria-label="Mensagens"
+      data-testid="chat-messages"
       className="flex-1 min-h-0 overflow-y-auto flex flex-col gap-8 p-10"
       onScroll={onScroll}
     >

@@ -57,6 +57,7 @@ export function Composer({
       <textarea
         ref={ref}
         aria-label="Mensagem"
+        data-testid="chat-input"
         rows={1}
         className="flex-1 min-w-0 resize-none px-6 py-4 text-sm leading-[18px] bg-bg-dark text-text border border-border disabled:opacity-60"
         placeholder={offline ? OFFLINE_TEXT : PLACEHOLDER}
@@ -69,6 +70,7 @@ export function Composer({
         type="button"
         className="shrink-0 px-10 py-4 text-sm border border-accent bg-accent text-text-on-accent cursor-pointer disabled:opacity-50 disabled:cursor-default"
         disabled={offline || empty}
+        data-testid="chat-send"
         onClick={submit}
       >
         Enviar

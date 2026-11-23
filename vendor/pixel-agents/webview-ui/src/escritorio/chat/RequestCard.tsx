@@ -203,7 +203,13 @@ export function RequestCard({
   const resolved = outcome !== null;
 
   return (
-    <div className={`border ${resolved ? 'border-border' : 'border-status-permission'} bg-panel text-sm`}>
+    <div
+      className={`border ${resolved ? 'border-border' : 'border-status-permission'} bg-panel text-sm`}
+      data-testid="request-card"
+      data-request-kind={request.kind}
+      data-request-id={request.requestId}
+      data-outcome={outcome ?? ''}
+    >
       <div className="flex justify-between gap-8 px-6 py-4 border-b border-border">
         <span className="truncate">{title}</span>
         {resolved && <span className="text-xs text-text-muted">{OUTCOME_LABEL[outcome]}</span>}
@@ -223,14 +229,32 @@ export function RequestCard({
               onChange={(e) => setReason(e.target.value)}
             />
             <div className="flex flex-wrap gap-4">
-              <button type="button" className={btnPrimary} disabled={busy} onClick={() => void send({ kind: 'allow', scope: 'once' })}>
+              <button
+                type="button"
+                className={btnPrimary}
+                disabled={busy}
+                data-testid="request-allow"
+                onClick={() => void send({ kind: 'allow', scope: 'once' })}
+              >
                 Permitir
               </button>
-              <button type="button" className={btn} disabled={busy} onClick={() => void send({ kind: 'allow', scope: 'session' })}>
+              <button
+                type="button"
+                className={btn}
+                disabled={busy}
+                data-testid="request-allow-session"
+                onClick={() => void send({ kind: 'allow', scope: 'session' })}
+              >
                 Permitir nesta conversa
               </button>
               {request.canPersist && (
-                <button type="button" className={btn} disabled={busy} onClick={() => void send({ kind: 'allow', scope: 'project' })}>
+                <button
+                  type="button"
+                  className={btn}
+                  disabled={busy}
+                  data-testid="request-allow-project"
+                  onClick={() => void send({ kind: 'allow', scope: 'project' })}
+                >
                   Sempre neste projeto
                 </button>
               )}
@@ -238,6 +262,7 @@ export function RequestCard({
                 type="button"
                 className={btn}
                 disabled={busy}
+                data-testid="request-deny"
                 onClick={() => void send({ kind: 'deny', message: reason.trim() || DEFAULT_DENY })}
               >
                 Negar
@@ -289,7 +314,7 @@ export function RequestCard({
           </>
         )}
         {error !== null && !resolved && (
-          <div role="alert" className="text-sm text-danger">
+          <div role="alert" className="text-sm text-danger" data-testid="request-error">
             {error}
           </div>
         )}

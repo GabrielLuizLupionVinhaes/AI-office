@@ -124,6 +124,9 @@ export function ToolCard({ item }: { item: ToolItem }) {
     <div
       className={`border ${isError ? 'border-danger' : 'border-border'} bg-panel text-sm`}
       data-error={isError ? 'true' : 'false'}
+      data-testid="tool-card"
+      data-tool={item.name}
+      data-done={item.result !== null ? 'true' : 'false'}
     >
       <button
         type="button"

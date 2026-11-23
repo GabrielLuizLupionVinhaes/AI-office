@@ -37,27 +37,33 @@ export function PasswordForm({
     >
       <span className="text-sm text-text">Senha de {alias}</span>
       {message && (
-        <div role="alert" className="text-xs text-danger">
+        <div role="alert" className="text-xs text-danger" data-testid="password-message">
           {message}
         </div>
       )}
       <input
         type="password"
         autoComplete="off"
+        data-testid="password-input"
         autoFocus
         value={value}
         onChange={(e) => onValue(e.target.value)}
         className="text-sm py-2 px-4 bg-bg border-2 border-border rounded-none text-text"
       />
       <label className="flex items-center gap-4 text-xs text-text-muted">
-        <input type="checkbox" checked={remember} onChange={(e) => onRemember(e.target.checked)} />
+        <input
+          type="checkbox"
+          data-testid="password-remember"
+          checked={remember}
+          onChange={(e) => onRemember(e.target.checked)}
+        />
         Lembrar neste PC (criptografada pelo Windows)
       </label>
       <div className="flex items-center justify-end gap-8 pt-4">
-        <Button type="button" variant="ghost" size="sm" onClick={onCancel}>
+        <Button type="button" variant="ghost" size="sm" data-testid="password-cancel" onClick={onCancel}>
           Cancelar
         </Button>
-        <Button type="submit" variant="accent" size="sm">
+        <Button type="submit" variant="accent" size="sm" data-testid="password-submit">
           Conectar
         </Button>
       </div>

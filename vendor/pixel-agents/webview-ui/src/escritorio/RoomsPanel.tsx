@@ -58,9 +58,9 @@ export function RoomsPanel({
 
   return (
     <Modal isOpen={isOpen} onClose={onClose} title="Salas" className="min-w-[min(520px,100%)]!">
-      <div className="flex flex-col gap-8 px-10 py-4">
+      <div className="flex flex-col gap-8 px-10 py-4" data-testid="rooms-panel">
         {error && (
-          <div role="alert" className="text-xs text-danger">
+          <div role="alert" className="text-xs text-danger" data-testid="rooms-error">
             {error}
           </div>
         )}
@@ -70,22 +70,34 @@ export function RoomsPanel({
             const state = hosts.find((h) => h.alias === room.hostAlias)?.status.state;
             const open = counts[room.roomId] ?? 0;
             return (
-              <li key={room.roomId} className="flex flex-col gap-4 py-2 px-4 border-2 border-border">
+              <li
+                key={room.roomId}
+                className="flex flex-col gap-4 py-2 px-4 border-2 border-border"
+                data-testid="room-row"
+                data-room-id={room.roomId}
+                data-room-name={room.name}
+                data-host={room.hostAlias}
+              >
                 <div className="flex items-baseline justify-between gap-8">
                   <span className="text-sm text-text min-w-0 break-words">{`${room.name} — ${room.hostAlias} · ${room.path}`}</span>
                   <span className="text-xs text-text-muted">{state ? statusText(state) : 'servidor desconhecido'}</span>
                 </div>
                 <div className="flex flex-wrap items-center gap-8">
-                  <Button size="sm" onClick={() => void run(() => api.rooms.launch(room.roomId), onClose)}>
+                  <Button
+                    size="sm"
+                    data-testid="room-launch"
+                    onClick={() => void run(() => api.rooms.launch(room.roomId), onClose)}
+                  >
                     Novo agente
                   </Button>
-                  <Button size="sm" onClick={() => onConversations(room)}>
+                  <Button size="sm" data-testid="room-conversations" onClick={() => onConversations(room)}>
                     Conversas antigas
                   </Button>
                   <Button
                     size="sm"
                     variant="ghost"
                     disabled={!canRemoveRoom(open)}
+                    data-testid="room-remove"
                     onClick={() => setConfirming(room.roomId)}
                   >
                     Remover sala
@@ -101,6 +113,7 @@ export function RoomsPanel({
                     <Button
                       variant="accent"
                       size="sm"
+                      data-testid="room-remove-confirm"
                       onClick={() =>
                         void run(
                           () => api.rooms.remove(room.roomId),

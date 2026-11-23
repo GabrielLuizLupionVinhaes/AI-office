@@ -101,12 +101,15 @@ const COMPONENTS: Components = {
 export const MarkdownView = memo(function MarkdownView({
   text,
   className = '',
+  testId,
 }: {
   text: string;
   className?: string;
+  /** `data-testid` da raiz (o roteiro de aceite lê o texto da resposta por ele). */
+  testId?: string;
 }) {
   return (
-    <div className={`chat-markdown ${className}`}>
+    <div className={`chat-markdown ${className}`} data-testid={testId}>
       <Markdown remarkPlugins={REMARK_PLUGINS} rehypePlugins={REHYPE_PLUGINS} components={COMPONENTS}>
         {text}
       </Markdown>

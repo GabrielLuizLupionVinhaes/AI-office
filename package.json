@@ -12,6 +12,7 @@
     "typescript": "5.9.3",
     "vitest": "4.1.12",
     "@types/node": "24.19.2",
-    "esbuild": "0.28.2"
+    "esbuild": "0.28.2",
+    "playwright-core": "1.65.1"
   }
 }

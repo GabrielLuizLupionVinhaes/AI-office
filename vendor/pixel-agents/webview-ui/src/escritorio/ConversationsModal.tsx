@@ -72,9 +72,13 @@ export function ConversationsModal({
 
   return (
     <Modal isOpen onClose={onClose} title={`Conversas antigas — ${room.name}`} className="min-w-[min(520px,100%)]!">
-      <div className="flex flex-col gap-8 px-10 py-4 max-h-[70vh] overflow-auto">
+      <div
+        className="flex flex-col gap-8 px-10 py-4 max-h-[70vh] overflow-auto"
+        data-testid="conversations-modal"
+        data-loading={loading ? 'true' : 'false'}
+      >
         {error && (
-          <div role="alert" className="text-xs text-danger">
+          <div role="alert" className="text-xs text-danger" data-testid="conversations-error">
             {error}
           </div>
         )}
@@ -86,6 +90,10 @@ export function ConversationsModal({
             <li key={s.sessionId} className="flex flex-col gap-2">
               <button
                 type="button"
+                data-testid="session-item"
+                data-session-id={s.sessionId}
+                data-last-modified={s.lastModified}
+                data-file-size={s.fileSize ?? ''}
                 onClick={() => setChosen(s)}
                 className={`flex flex-col items-start gap-1 text-left py-2 px-4 bg-bg border-2 rounded-none cursor-pointer text-text ${
                   chosen?.sessionId === s.sessionId ? 'border-accent' : 'border-border'
@@ -107,7 +115,7 @@ export function ConversationsModal({
         </ul>
         {loading && <div className="text-xs text-text-muted">Carregando…</div>}
         {hasMore && !loading && (
-          <Button size="sm" onClick={() => void load(sessions.length)}>
+          <Button size="sm" data-testid="sessions-more" onClick={() => void load(sessions.length)}>
             Carregar mais
           </Button>
         )}
@@ -138,6 +146,7 @@ function ImportChoice({
           size="sm"
           variant={fork ? 'accent' : 'default'}
           data-default={fork ? 'true' : 'false'}
+          data-testid="session-fork"
           disabled={busy}
           onClick={() => onChoose(true)}
         >
@@ -147,6 +156,7 @@ function ImportChoice({
           size="sm"
           variant={fork ? 'default' : 'accent'}
           data-default={fork ? 'false' : 'true'}
+          data-testid="session-continue"
           disabled={busy}
           onClick={() => onChoose(false)}
         >

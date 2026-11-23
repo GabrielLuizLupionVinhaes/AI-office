@@ -34,10 +34,13 @@ export function AwayBanner() {
   return (
     <div
       role="status"
+      data-testid="away-banner"
       className="absolute top-72 left-1/2 -translate-x-1/2 z-30 max-w-[min(560px,calc(100%-16px))] flex items-start gap-8 py-4 px-8 bg-bg border-2 border-accent text-xs text-text"
     >
-      <span className="min-w-0 break-words">{text}</span>
-      <Button variant="ghost" size="icon" onClick={dismiss} title="Dispensar">
+      <span className="min-w-0 break-words" data-testid="away-text">
+        {text}
+      </span>
+      <Button variant="ghost" size="icon" onClick={dismiss} title="Dispensar" data-testid="away-dismiss">
         <PixelIcon name="close" />
       </Button>
     </div>

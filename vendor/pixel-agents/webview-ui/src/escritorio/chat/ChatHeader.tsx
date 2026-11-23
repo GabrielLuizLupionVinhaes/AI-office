@@ -153,14 +153,24 @@ export function ChatHeader({
     <div className="flex flex-col gap-4 py-4 px-10 border-b border-border">
       <div className="flex items-start justify-between gap-8">
         <div className="flex flex-col min-w-0">
-          <span className="text-accent-bright text-lg overflow-hidden text-ellipsis whitespace-nowrap">{title}</span>
+          <span
+            className="text-accent-bright text-lg overflow-hidden text-ellipsis whitespace-nowrap"
+            data-testid="chat-title"
+          >
+            {title}
+          </span>
           <span className="text-xs text-text-muted overflow-hidden text-ellipsis whitespace-nowrap">{room}</span>
         </div>
         <div className="flex items-center gap-6 shrink-0">
-          <span className={`px-4 text-xs border ${offline ? 'border-danger text-danger' : BADGE_COLOR[state]}`}>
+          <span
+            className={`px-4 text-xs border ${offline ? 'border-danger text-danger' : BADGE_COLOR[state]}`}
+            data-testid="chat-state"
+            data-state={state}
+            data-offline={offline ? 'true' : 'false'}
+          >
             {badge}
           </span>
-          <Button variant="ghost" size="icon" onClick={onClose} title="Fechar">
+          <Button variant="ghost" size="icon" onClick={onClose} title="Fechar" data-testid="chat-close">
             <PixelIcon name="close" />
           </Button>
         </div>
@@ -170,6 +180,7 @@ export function ChatHeader({
           <span className="text-text-muted">Modelo</span>
           <select
             aria-label="Modelo"
+            data-testid="chat-model"
             className={select}
             value={model ?? ''}
             disabled={offline || !hostInfo}
@@ -186,6 +197,7 @@ export function ChatHeader({
           <span className="text-text-muted">Modo</span>
           <select
             aria-label="Modo"
+            data-testid="chat-mode"
             className={select}
             value={mode ?? ''}
             disabled={offline}
@@ -207,6 +219,7 @@ export function ChatHeader({
               type="button"
               className="px-8 py-2 text-sm border border-danger text-danger bg-transparent cursor-pointer hover:bg-btn-hover disabled:opacity-50 disabled:cursor-default"
               disabled={stopping}
+              data-testid="chat-stop"
               onClick={stop}
             >
               Parar

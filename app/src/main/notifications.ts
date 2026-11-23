@@ -5,18 +5,29 @@ export const NOTIFICATION_TITLE = 'Escritório de IAs';
 
 export interface NotificationText { title: string; body: string }
 
-/** O texto do aviso de um evento, ou null se o evento não vira aviso. */
-export function notificationBody(event: AgentEvent, agentName: string): string | null {
+/** O tipo do aviso (para o registro do aceite): o do pedido, ou o fim do turno com ou sem erro. */
+export type NotificationKind = 'permission' | 'question' | 'plan' | 'turn_end' | 'turn_error';
+
+/** O que o aviso diz depois do nome do agente, e o tipo dele; null se o evento não vira aviso. */
+export function notificationDetail(event: AgentEvent): { kind: NotificationKind; detail: string } | null {
   switch (event.type) {
     case 'request':
-      if (event.request.kind === 'permission') return `${agentName}: pede permissão para ${event.request.toolName}`;
-      if (event.request.kind === 'question') return `${agentName}: fez uma pergunta`;
-      return `${agentName}: quer aprovar um plano`;
+      if (event.request.kind === 'permission') {
+        return { kind: 'permission', detail: `pede permissão para ${event.request.toolName}` };
+      }
+      if (event.request.kind === 'question') return { kind: 'question', detail: 'fez uma pergunta' };
+      return { kind: 'plan', detail: 'quer aprovar um plano' };
     case 'turn_end':
-      return event.isError ? `${agentName}: parou com erro` : `${agentName}: terminou`;
+      return event.isError ? { kind: 'turn_error', detail: 'parou com erro' } : { kind: 'turn_end', detail: 'terminou' };
     default:
       return null;
   }
+}
+
+/** O texto do aviso de um evento, ou null se o evento não vira aviso. */
+export function notificationBody(event: AgentEvent, agentName: string): string | null {
+  const info = notificationDetail(event);
+  return info === null ? null : `${agentName}: ${info.detail}`;
 }
 
 const sameKey = (a: AgentKey | null, b: AgentKey) => a !== null && a.hostAlias === b.hostAlias && a.agentId === b.agentId;
@@ -34,8 +45,11 @@ export function decideNotification(input: {
 }
 
 export interface NotifierDeps {
-  /** Mostra o aviso (no app, `Notification` do Electron); `onClick` roda quando o usuário clica nele. */
-  show(note: NotificationText, onClick: () => void): void;
+  /**
+   * Mostra o aviso (no app, `Notification` do Electron); `onClick` roda quando o usuário clica nele. `info` é o tipo
+   * e o texto sem o nome do agente (para o registro do aceite).
+   */
+  show(note: NotificationText, onClick: () => void, info: { kind: NotificationKind; detail: string }): void;
   focusWindow(): void;
   /** `window.escritorio.onOpenChat`. */
   openChat(officeAgentId: number): void;
@@ -50,12 +64,13 @@ export function createNotifier(deps: NotifierDeps): (key: AgentKey, envelope: Ev
     const note = decideNotification({
       key, envelope, agentName, focusedKey: deps.focusedKey(), windowFocused: deps.windowFocused(),
     });
-    if (!note) return;
+    const info = notificationDetail(envelope.event);
+    if (!note || !info) return;
     const target = { ...key };
     deps.show(note, () => {
       deps.focusWindow();
       const officeId = deps.officeIdOf(target);
       if (officeId !== null) deps.openChat(officeId);
-    });
+    }, info);
   };
 }

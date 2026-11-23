@@ -39,10 +39,10 @@ export function DiffView({ oldText, newText, path }: { oldText: string; newText:
   const { rows, added, removed } = useMemo(() => buildDiff(oldText, newText), [oldText, newText]);
   const shown = rows.slice(0, MAX_ROWS);
   return (
-    <div className="border border-border bg-bg-dark">
+    <div className="border border-border bg-bg-dark" data-testid="diff-view">
       <div className="flex justify-between gap-8 px-6 py-2 text-xs text-text-muted border-b border-border">
         <span className="truncate">{path}</span>
-        <span>{`+${added} −${removed}`}</span>
+        <span data-testid="diff-summary">{`+${added} −${removed}`}</span>
       </div>
       <div className="chat-mono chat-diff-body">
         {shown.map((row, i) => (

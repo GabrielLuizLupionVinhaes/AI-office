@@ -42,12 +42,12 @@ export function RoomHostControls({
     <div className="flex flex-col items-start gap-4">
       {message && <div className="text-xs text-text-muted">{message}</div>}
       {step === 'connect' && (
-        <Button size="sm" onClick={onConnect}>
+        <Button size="sm" data-testid="room-connect" onClick={onConnect}>
           Conectar
         </Button>
       )}
       {step === 'password' && (
-        <Button size="sm" onClick={onPassword}>
+        <Button size="sm" data-testid="room-password" onClick={onPassword}>
           Informar a senha
         </Button>
       )}
@@ -95,10 +95,11 @@ export function RoomModal({ isOpen, onClose }: RoomModalProps) {
   return (
     <>
       <Modal isOpen={isOpen} onClose={onClose} title="Nova sala" className="min-w-[min(420px,100%)]!">
-        <div className="flex flex-col gap-8 px-10 py-4">
+        <div className="flex flex-col gap-8 px-10 py-4" data-testid="room-modal" data-step={step}>
           <label className="flex flex-col gap-2 text-xs text-text-muted">
             Servidor
             <select
+              data-testid="room-host"
               value={form.alias}
               onChange={(e) => {
                 const alias = e.target.value;
@@ -124,7 +125,11 @@ export function RoomModal({ isOpen, onClose }: RoomModalProps) {
           />
           <div className="flex flex-col gap-2 text-xs text-text-muted">
             <span>Pasta</span>
-            {form.path && <span className="text-sm text-text">{form.path}</span>}
+            {form.path && (
+              <span className="text-sm text-text" data-testid="room-path">
+                {form.path}
+              </span>
+            )}
             {connected && (
               <FolderBrowser hostAlias={form.alias} user={host?.user ?? null} onUse={choosePath} />
             )}
@@ -133,12 +138,17 @@ export function RoomModal({ isOpen, onClose }: RoomModalProps) {
               <input
                 type="text"
                 aria-label="Digitar caminho"
+                data-testid="room-path-input"
                 placeholder="Digitar caminho, ex.: /home/ana/projeto"
                 value={typedPath}
                 onChange={(e) => setTypedPath(e.target.value)}
                 className="flex-1 min-w-0 text-sm py-2 px-4 bg-bg border-2 border-border rounded-none text-text"
               />
-              <Button size="sm" onClick={() => setForm((f) => modal.typePath(f, typedPath))}>
+              <Button
+                size="sm"
+                data-testid="room-path-use"
+                onClick={() => setForm((f) => modal.typePath(f, typedPath))}
+              >
                 Usar caminho
               </Button>
             </div>
@@ -147,6 +157,7 @@ export function RoomModal({ isOpen, onClose }: RoomModalProps) {
             Nome
             <input
               type="text"
+              data-testid="room-name"
               value={form.name}
               onChange={(e) => {
                 const name = e.target.value;
@@ -156,15 +167,15 @@ export function RoomModal({ isOpen, onClose }: RoomModalProps) {
             />
           </label>
           {form.error && (
-            <div role="alert" className="text-xs text-danger">
+            <div role="alert" className="text-xs text-danger" data-testid="room-error">
               {form.error}
             </div>
           )}
           <div className="flex items-center justify-end gap-8 pt-4">
-            <Button variant="ghost" size="sm" onClick={onClose}>
+            <Button variant="ghost" size="sm" data-testid="room-cancel" onClick={onClose}>
               Cancelar
             </Button>
-            <Button variant="accent" size="sm" onClick={() => void save()}>
+            <Button variant="accent" size="sm" data-testid="room-save" onClick={() => void save()}>
               Salvar
             </Button>
           </div>
