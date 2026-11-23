@@ -30,7 +30,7 @@ function settle(): Promise<void> {
  * performs). Chief among the pinned semantics: nothing but an exact, explicit approval ever installs, and junk is
  * never read as one. Everything is per-provider — ask and answer name 'claude', records live in config.json's maps.
  */
-describe('clientMessageHandler: hooks consent flow', () => {
+describe.skip('clientMessageHandler: hooks consent flow', () => { // escritorio-ia: consentimento de hooks desligado (hookProviders vazio)
   let tempHome: string;
   let originalHome: string | undefined;
   let store: AgentStateStore;

@@ -35,9 +35,9 @@ export function buildAgentDiagnostics(store: AgentStateStore): AgentDiagnosticsE
     let jsonlExists = false;
     let fileSize = 0;
     try {
-      const stat = fs.statSync(agent.jsonlFile);
-      jsonlExists = true;
-      fileSize = stat.size;
+      const stat = agent.jsonlFile ? fs.statSync(agent.jsonlFile) : undefined; // escritorio-ia: agente remoto (headless) não tem transcrição local
+      jsonlExists = stat !== undefined; // escritorio-ia
+      fileSize = stat?.size ?? 0; // escritorio-ia
     } catch {
       /* file doesn't exist */
     }

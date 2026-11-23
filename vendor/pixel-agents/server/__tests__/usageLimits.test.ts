@@ -139,7 +139,7 @@ describe('recordUsageReport', () => {
     expect(usageLimitsMessage('claude')).toEqual({ type: 'usageLimits', providerId: 'claude' });
   });
 
-  it('snapshots each bridged provider: its install state, then its usage', () => {
+  it.skip('snapshots each bridged provider: its install state, then its usage', () => { // escritorio-ia: sem barra de uso (hookProviders vazio)
     recordUsageReport(claudeProvider, report(42, 18), 1000);
     expect(usageSnapshotMessages()).toEqual([
       {

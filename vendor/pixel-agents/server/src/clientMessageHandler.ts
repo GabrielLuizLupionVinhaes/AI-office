@@ -34,7 +34,7 @@ import {
   type HostDirectoryEntry,
   listDirectories,
 } from './directories.js';
-import { collectDirectorySuggestions } from './directorySuggestions.js';
+// escritorio-ia: import de collectDirectorySuggestions removido (varria o ~/.claude/projects)
 import { hostDirectory } from './hostDirectory.js';
 import { readLayoutFromFile, writeLayoutToFile } from './layoutPersistence.js';
 import { getPaletteCount } from './paletteAssigner.js';
@@ -483,8 +483,7 @@ export function handleClientMessage(
         hostDirectories: () => shownHostDirectoriesFor(ctx),
         broadcast: (message) => store.broadcast(message),
         reply: send,
-        suggestions: () =>
-          collectDirectorySuggestions(claudeProvider, shownHostDirectoriesFor(ctx)),
+        suggestions: () => [], // escritorio-ia: sem varredura do ~/.claude/projects local
       });
       break;
 
@@ -657,6 +656,7 @@ function handleWebviewReady(send: WsSend, ctx: ClientMessageContext): void {
   // provider checks are async, so these land as follow-ups right after the
   // synchronous handshake; the webview's default (not installed) is the safe
   // assumption until each arrives. One status + at most one ask PER PROVIDER.
+  send({ type: 'hooksStatus', providerId: claudeProvider.id, installed: false }); // escritorio-ia: fixo, sem ler o ~/.claude/settings.json
   for (const provider of hookProviders) {
     // One provider's unreadable settings file must degrade to
     // installed=false (matching the executor's fail-closed read: no choice
@@ -792,7 +792,7 @@ function settingsSnapshot(adapter: StateAdapter | undefined) {
     // A single boolean carrying the CLAUDE provider's preference until the
     // Settings UI grows a per-provider list -- its sole webview reader is the
     // hooks tooltip gate.
-    hooksEnabled: getHooksEnabled(claudeProvider.id),
+    hooksEnabled: false, // escritorio-ia: hooks desligados (era getHooksEnabled(claudeProvider.id))
     hooksInfoShown: adapter?.getSetting(KEY_HOOKS_INFO_SHOWN, false) ?? false,
     externalAssetDirectories: readConfig().externalAssetDirectories,
     showAreas: adapter?.getSetting(KEY_SHOW_AREAS, false) ?? false,

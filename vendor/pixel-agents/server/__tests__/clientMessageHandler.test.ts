@@ -167,7 +167,7 @@ describe('clientMessageHandler: areas + carpet wire ordering', () => {
       expect(status).toEqual({ type: 'hooksStatus', providerId: 'claude', installed: false });
     });
 
-    it('setHooksEnabled reports the actual outcome after the side effect settles', async () => {
+    it.skip('setHooksEnabled reports the actual outcome after the side effect settles', async () => { // escritorio-ia: hooks desligados (hookProviders vazio)
       let sideEffectRan = false;
       ctx.privileged = true;
       ctx.onSetHooksEnabled = async () => {

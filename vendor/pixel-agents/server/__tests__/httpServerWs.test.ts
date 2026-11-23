@@ -379,7 +379,7 @@ describe('/ws privileged-message gate', () => {
   // the tokened URL the CLI printed, forwarding that token on the handshake
   // (webview-ui/src/transport/index.ts). The toggle installs, exactly as
   // documented ("enable hooks in the UI settings").
-  it('allows setHooksEnabled from the local SPA', async () => {
+  it.skip('allows setHooksEnabled from the local SPA', async () => { // escritorio-ia: hooks desligados (hookProviders vazio)
     const { port, token } = await startStandalone();
 
     const result = await connectTo(
@@ -394,7 +394,7 @@ describe('/ws privileged-message gate', () => {
   });
 
   // ...and over `localhost`, which resolves to ::1 as often as 127.0.0.1.
-  it('allows setHooksEnabled over a localhost URL', async () => {
+  it.skip('allows setHooksEnabled over a localhost URL', async () => { // escritorio-ia: hooks desligados (hookProviders vazio)
     const { port, token } = await startStandalone();
 
     const result = await connectTo(
@@ -431,7 +431,7 @@ describe('/ws privileged-message gate', () => {
 
   // The reverse-proxy case --allowed-host exists for: Tailscale Serve forwards
   // to the loopback bind with its public name as Host and Origin.
-  it('allows setHooksEnabled through a reverse proxy named with --allowed-host', async () => {
+  it.skip('allows setHooksEnabled through a reverse proxy named with --allowed-host', async () => { // escritorio-ia: hooks desligados (hookProviders vazio)
     const proxy = 'my-mac.tailnet.ts.net';
     const { port, token } = await startStandalone([proxy]);
 
@@ -450,7 +450,7 @@ describe('/ws privileged-message gate', () => {
 
   // The first-run ask is solicited by the server during the webviewReady
   // handshake, and only where the answer could be honored: a tokened client.
-  it('sends hooksConsentRequest on the tokened handshake', async () => {
+  it.skip('sends hooksConsentRequest on the tokened handshake', async () => { // escritorio-ia: o escritório nunca pede hooks (ver noLocalClaude.test.ts)
     const { port, token } = await startStandalone();
 
     const result = await connectTo(
@@ -489,7 +489,7 @@ describe('/ws privileged-message gate', () => {
 
   // The route the dialog exists for: the tokened SPA's Install button grants
   // consent and runs the install, end to end over the real wire.
-  it('accepts the tokened dialog approval: install runs and consent is granted', async () => {
+  it.skip('accepts the tokened dialog approval: install runs and consent is granted', async () => { // escritorio-ia: hooks desligados (hookProviders vazio)
     const { port, token } = await startStandalone();
 
     const result = await connectTo(
