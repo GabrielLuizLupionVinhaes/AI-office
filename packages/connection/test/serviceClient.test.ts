@@ -1,0 +1,190 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import WebSocket, { WebSocketServer } from "ws";
+import {
+  PROTOCOL_VERSION, type AgentSummary, type EventEnvelope, type ServiceMessage,
+} from "@escritorio-ia/protocol";
+import { runService } from "../../service/src/main.js";
+import { createFakeSdk } from "../../service/test/helpers/fakeSdk.js";
+import { ServiceClient, ServiceRequestError } from "../src/serviceClient.js";
+
+const tmpDirs: string[] = [];
+const stops: Array<() => Promise<void>> = [];
+const clients: ServiceClient[] = [];
+const fakes: WebSocketServer[] = [];
+afterEach(async () => {
+  for (const c of clients.splice(0)) c.close();
+  for (const w of fakes.splice(0)) {
+    for (const ws of w.clients) ws.terminate();
+    await new Promise<void>((r) => w.close(() => r()));
+  }
+  for (const stop of stops.splice(0)) await stop();
+  for (const dir of tmpDirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
+});
+
+async function startService(): Promise<{ url: string; token: string }> {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "escritorio-client-"));
+  tmpDirs.push(home);
+  const service = await runService({ home, sdk: createFakeSdk().sdk, heartbeatMs: 50, isRoot: false });
+  stops.push(service.stop);
+  const { token } = JSON.parse(fs.readFileSync(path.join(home, "service", "server.json"), "utf8")) as { token: string };
+  return { url: `ws://127.0.0.1:${service.port}`, token };
+}
+
+function newClient(
+  url: string, token: string, cursors = new Map<string, number>(), requestTimeoutMs?: number,
+): ServiceClient {
+  const client = new ServiceClient({ url, token, cursors, requestTimeoutMs });
+  clients.push(client);
+  return client;
+}
+
+async function until(cond: () => boolean, ms = 5000): Promise<void> {
+  const end = Date.now() + ms;
+  while (!cond()) {
+    if (Date.now() > end) throw new Error("condição não atingida a tempo");
+    await new Promise((r) => setTimeout(r, 5));
+  }
+}
+
+const envelope = (agentId: string, seq: number): EventEnvelope => ({
+  agentId, seq, at: 0, event: { type: "state", state: "idle" },
+});
+
+/** Serviço malcomportado: responde ao hello com um welcome e deixa o teste dirigir o resto. */
+async function fakeServer(onHello: (send: (m: ServiceMessage) => void) => void): Promise<string> {
+  const wss = new WebSocketServer({ host: "127.0.0.1", port: 0 });
+  fakes.push(wss);
+  await new Promise<void>((r) => wss.once("listening", () => r()));
+  wss.on("connection", (ws: WebSocket) => {
+    const send = (m: ServiceMessage): void => ws.send(JSON.stringify(m));
+    ws.on("message", (data) => {
+      const msg = JSON.parse(String(data)) as { type: string };
+      if (msg.type === "hello") {
+        send({ type: "welcome", protocolVersion: PROTOCOL_VERSION, serviceVersion: "t", agents: [] });
+        onHello(send);
+      }
+    });
+  });
+  return `ws://127.0.0.1:${(wss.address() as { port: number }).port}`;
+}
+
+const create = { type: "agent.create", name: "A1", cwd: os.tmpdir(), model: "haiku", permissionMode: "default" } as const;
+
+describe("ServiceClient", () => {
+  it("connects, lists agents and creates one", async () => {
+    const { url, token } = await startService();
+    const client = newClient(url, token);
+    expect(await client.connect()).toEqual([]);
+    const agent = await client.request<AgentSummary>(create);
+    expect(agent.name).toBe("A1");
+    expect(await client.request<AgentSummary[]>({ type: "agent.list" })).toHaveLength(1);
+  });
+
+  it("receives the event stream of a scripted turn", async () => {
+    const { url, token } = await startService();
+    const client = newClient(url, token);
+    const events: EventEnvelope[] = [];
+    client.on("event", (e) => events.push(e));
+    await client.connect();
+    const agent = await client.request<AgentSummary>(create);
+    await client.request({ type: "agent.send", agentId: agent.agentId, text: "oi" });
+    await until(() => events.some((e) => e.event.type === "turn_end"));
+    const seqs = events.map((e) => e.seq);
+    expect(seqs).toEqual([...seqs].sort((a, b) => a - b));
+    expect(events.some((e) => e.event.type === "assistant_message")).toBe(true);
+    expect(client.cursors.get(agent.agentId)).toBe(seqs[seqs.length - 1]);
+  });
+
+  it("drops envelopes at or below the cursor", async () => {
+    const url = await fakeServer((send) => {
+      for (const seq of [1, 2, 3, 3, 2, 4]) send({ type: "event", envelope: envelope("a", seq) });
+    });
+    const cursors = new Map([["a", 2]]);
+    const client = newClient(url, "t", cursors);
+    const seqs: number[] = [];
+    client.on("event", (e) => seqs.push(e.seq));
+    await client.connect();
+    await until(() => seqs.length >= 2);
+    await new Promise((r) => setTimeout(r, 30));
+    expect(seqs).toEqual([3, 4]);
+    expect(cursors.get("a")).toBe(4);
+    expect(client.cursors).toBe(cursors);
+  });
+
+  it("rejects requests after the socket closes", async () => {
+    const { url, token } = await startService();
+    const client = newClient(url, token);
+    const closed: string[] = [];
+    client.on("closed", (r) => closed.push(r));
+    await client.connect();
+    client.close();
+    client.close();
+    await expect(client.request({ type: "agent.list" })).rejects.toMatchObject({ code: "disconnected" });
+    await until(() => closed.length > 0);
+    await new Promise((r) => setTimeout(r, 30));
+    expect(closed).toHaveLength(1);
+  });
+
+  it("rejects pending requests when the socket closes", async () => {
+    const url = await fakeServer(() => {});
+    const client = newClient(url, "t");
+    await client.connect();
+    const pending = client.request({ type: "agent.list" });
+    client.close();
+    await expect(pending).rejects.toBeInstanceOf(ServiceRequestError);
+    await expect(pending).rejects.toMatchObject({ code: "disconnected" });
+  });
+
+  it("fails fast with a wrong token", async () => {
+    const { url } = await startService();
+    const client = newClient(url, "token-errado");
+    const error = await client.connect().catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ServiceRequestError);
+    expect((error as ServiceRequestError).code).toBe("unauthorized");
+    expect((error as Error).message).not.toContain("token-errado");
+  });
+
+  it("resets a cursor ahead of the service and emits resync", async () => {
+    const { url, token } = await startService();
+    const first = newClient(url, token);
+    await first.connect();
+    const agent = await first.request<AgentSummary>(create);
+    await first.request({ type: "agent.send", agentId: agent.agentId, text: "oi" });
+    await until(() => (first.cursors.get(agent.agentId) ?? 0) > 0);
+    const lastSeq = first.cursors.get(agent.agentId)!;
+
+    const cursors = new Map([[agent.agentId, lastSeq + 50]]);
+    const ahead = newClient(url, token, cursors);
+    const resynced: string[] = [];
+    ahead.on("resync", (id) => resynced.push(id));
+    const agents = await ahead.connect();
+    expect(resynced).toEqual([agent.agentId]);
+    expect(cursors.get(agent.agentId)).toBe(agents[0]!.lastSeq);
+  });
+
+  it("request times out", async () => {
+    const url = await fakeServer(() => {});
+    const client = newClient(url, "t", new Map(), 50);
+    await client.connect();
+    const error = await client.request({ type: "agent.list" }).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ServiceRequestError);
+    expect((error as ServiceRequestError).code).toBe("timeout");
+  });
+
+  it("isolates a throwing listener", async () => {
+    const url = await fakeServer((send) => {
+      send({ type: "event", envelope: envelope("a", 1) });
+      send({ type: "event", envelope: envelope("a", 2) });
+    });
+    const client = newClient(url, "t");
+    const seqs: number[] = [];
+    client.on("event", () => { throw new Error("boom"); });
+    client.on("event", (e) => seqs.push(e.seq));
+    await client.connect();
+    await until(() => seqs.length === 2);
+    expect(seqs).toEqual([1, 2]);
+  });
+});
