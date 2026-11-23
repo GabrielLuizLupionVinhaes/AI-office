@@ -26,6 +26,7 @@ import { ConversationSidebar } from './conversations/ConversationSidebar.js';
 import { useConversationSidebar } from './conversations/useConversationSidebar.js';
 import { AwayBanner } from './escritorio/AwayBanner.js'; // escritorio-ia: resumo do que aconteceu com o app fechado
 import { ChatDrawer } from './escritorio/ChatDrawer.js'; // escritorio-ia: gaveta de chat
+import { useConversationNames } from './escritorio/conversationNames.js'; // escritorio-ia: nome acima do agente
 import { HostsBar } from './escritorio/HostsBar.js'; // escritorio-ia: barra de servidores
 import { RemoteErrorBanner } from './escritorio/RemoteErrorBanner.js'; // escritorio-ia: aviso de falha ao criar/fechar agente
 import { RoomModal } from './escritorio/RoomModal.js'; // escritorio-ia: modal de sala
@@ -199,6 +200,7 @@ function App() {
     besidePx: hasSidebar && sidebar.open ? CONVERSATION_SIDEBAR_WIDTH_PX : 0, // escritorio-ia
   }); // escritorio-ia
   const { open: openChat } = chatDrawer; // escritorio-ia
+  const conversationNames = useConversationNames(agents); // escritorio-ia: nome acima do agente
   const { launch: launchIntoDirectory, resume: resumeAndFocus } = useLaunchActions(
     terminalDrawer.expectLaunch,
   );
@@ -688,6 +690,7 @@ function App() {
               panRef={editor.panRef}
               onCloseAgent={handleCloseAgent}
               alwaysShowOverlay={alwaysShowOverlay}
+              conversationNames={conversationNames} // escritorio-ia
             />
           </div>
         </>

@@ -18,6 +18,7 @@ import {
   TOOL_OVERLAY_GAP_PX,
   TOOL_OVERLAY_VERTICAL_OFFSET,
 } from '../../constants.js';
+import { ConversationNameTag } from '../../escritorio/conversationNames.js'; // escritorio-ia: nome acima do agente
 import type { SubagentCharacter } from '../../hooks/useExtensionMessages.js';
 import { ContextBar } from '../ContextBar.js';
 import { contextLeft } from '../contextGauge.js';
@@ -45,6 +46,8 @@ interface ToolOverlayProps {
   panRef: React.RefObject<{ x: number; y: number }>;
   onCloseAgent: (id: number) => void;
   alwaysShowOverlay: boolean;
+  /** escritorio-ia: o nome da conversa de cada agente remoto (plaquinha sem seleção; 1ª linha do painel). */
+  conversationNames?: Record<number, string>;
 }
 
 /** Derive a short human-readable activity string from tools/status */
@@ -111,6 +114,7 @@ export function ToolOverlay({
   panRef,
   onCloseAgent,
   alwaysShowOverlay,
+  conversationNames, // escritorio-ia
 }: ToolOverlayProps) {
   const [, setTick] = useState(0);
   useEffect(() => {
@@ -195,18 +199,31 @@ export function ToolOverlay({
           );
         }
 
-        // Only show the label for hovered or selected agents (unless
-        // always-show is on) — the bubble renders regardless.
-        if (!alwaysShowOverlay && !isSelected && !isHovered) {
-          return bubbleNode && <Fragment key={id}>{bubbleNode}</Fragment>;
-        }
-
         // Position above character: the sprite's top edge (the tallest hair
         // reaches it), or the bubble's when one shows over the head.
         const sittingOffset = ch.state === CharacterState.TYPE ? CHARACTER_SITTING_OFFSET_PX : 0;
         const screenX = project.toScreenX(ch.x);
         const screenY = project.toScreenY(ch.y + sittingOffset - TOOL_OVERLAY_VERTICAL_OFFSET);
         const labelBottom = Math.min(screenY, bubbleTop ?? screenY) - TOOL_OVERLAY_GAP_PX;
+
+        // escritorio-ia: sem o painel, uma plaquinha só com o nome da conversa (sub-agentes não têm).
+        const conversationName = isSub ? undefined : conversationNames?.[id];
+        const nameTag = conversationName ? (
+          <ConversationNameTag name={conversationName} left={screenX} bottom={labelBottom} />
+        ) : null;
+
+        // Only show the label for hovered or selected agents (unless
+        // always-show is on) — the bubble renders regardless.
+        if (!alwaysShowOverlay && !isSelected && !isHovered) {
+          return (
+            (bubbleNode || nameTag) && (
+              <Fragment key={id}>
+                {bubbleNode}
+                {nameTag /* escritorio-ia */}
+              </Fragment>
+            )
+          );
+        }
 
         // A "Done" agent (finished turn: waiting bubble without awaitingInput)
         // shows ONLY its floating green checkmark bubble, never the label panel
@@ -224,6 +241,7 @@ export function ToolOverlay({
           return (
             <Fragment key={id}>
               {bubbleNode}
+              {!givesWay && nameTag /* escritorio-ia: concluído, o nome fica acima do balão */}
               <div
                 className="absolute"
                 style={{ left: screenX, top: screenY, pointerEvents: 'none' }}
@@ -315,6 +333,15 @@ export function ToolOverlay({
                   />
                 )}
                 <div className="flex flex-col gap-0 overflow-hidden">
+                  {conversationName && ( // escritorio-ia: o nome da conversa na 1ª linha
+                    <span
+                      className="overflow-hidden text-ellipsis block leading-none text-accent-bright"
+                      style={{ fontSize: '22px' }}
+                      data-testid="agent-overlay-name"
+                    >
+                      {conversationName}
+                    </span>
+                  )}
                   {teamRoleLabel && (
                     <span
                       className="overflow-hidden text-ellipsis block leading-none"
