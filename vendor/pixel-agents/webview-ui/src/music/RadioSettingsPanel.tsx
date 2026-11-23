@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 
 import { Button } from '../components/ui/Button.js';
+import { leaveForMood, myMusic, useMyMusic } from '../escritorio/myMusic.js'; // escritorio-ia: Minhas músicas
+import { MyMusicSection } from '../escritorio/MyMusicSection.js'; // escritorio-ia
 import { writeClipboardText } from '../terminal/clipboard.js';
 import { MOOD_KEYS, MOODS, type MoodSetting } from './moods.js';
 import { officeRadio } from './musicEngine.js';
@@ -13,6 +15,12 @@ export function RadioSettingsPanel({ mood, code }: { mood: MoodSetting; code: st
   const [copied, setCopied] = useState(false);
   const [entry, setEntry] = useState('');
   const [invalid, setInvalid] = useState(false);
+  // escritorio-ia: a estação "Minhas músicas" só existe no app (window.escritorio).
+  const mine = useMyMusic();
+  const inApp = typeof window !== 'undefined' && !!window.escritorio;
+  useEffect(() => {
+    if (inApp && mine.active) void myMusic.refresh(); // abrir as configurações lista a pasta de novo
+  }, [inApp, mine.active]);
 
   useEffect(() => setCopied(false), [code]);
 
@@ -31,15 +39,29 @@ export function RadioSettingsPanel({ mood, code }: { mood: MoodSetting; code: st
           <Button
             key={m}
             size="sm"
-            variant={mood === m ? 'active' : 'default'}
-            onClick={() => officeRadio.setMood(m)}
-            aria-pressed={mood === m}
+            variant={!mine.active && mood === m ? 'active' : 'default'}
+            onClick={() => leaveForMood(() => officeRadio.setMood(m))} // escritorio-ia: sai de Minhas músicas
+            aria-pressed={!mine.active && mood === m}
           >
             {moodName(m)}
           </Button>
         ))}
+        {inApp && ( // escritorio-ia
+          <Button
+            size="sm"
+            variant={mine.active ? 'active' : 'default'}
+            onClick={() => void myMusic.activate()}
+            aria-pressed={mine.active}
+          >
+            Minhas músicas
+          </Button>
+        )}
       </div>
 
+      {inApp && mine.active && <MyMusicSection state={mine} /> /* escritorio-ia */}
+
+      {!mine.active && ( // escritorio-ia: o código é das músicas compostas pelo rádio
+      <>
       <span className="text-xs text-text-muted leading-none mt-4">Song code</span>
       <div className="flex items-center gap-6">
         <span className="flex-1 min-w-0 truncate text-sm text-text select-all" title={code}>
@@ -81,10 +103,18 @@ export function RadioSettingsPanel({ mood, code }: { mood: MoodSetting; code: st
           Not a song code. They look like TOWN-5-8F3A21C0.
         </span>
       )}
+      </>
+      )}
 
       <div className="flex items-center justify-between gap-8 mt-4">
         <span className="text-2xs text-text-muted leading-tight">Bring it back from Settings.</span>
-        <Button size="sm" onClick={() => officeRadio.setHidden(true)}>
+        <Button
+          size="sm"
+          onClick={() => {
+            myMusic.pause(); // escritorio-ia: sem o player, nada tocando
+            officeRadio.setHidden(true);
+          }}
+        >
           Hide player
         </Button>
       </div>

@@ -67,6 +67,9 @@ describe('ipc', () => {
   let imported: Array<[string, { sessionId: string; fork: boolean; title: string }]>;
   let openAgents: Map<string, number>;
 
+  const musicLibrary = { folder: null, tracks: [{ id: 0, title: 'Tema' }], error: null };
+  let musicChooseCalls = 0;
+
   function deps(): IpcDeps {
     return {
       hosts: {
@@ -97,6 +100,13 @@ describe('ipc', () => {
       directories: () => rooms.map((r) => ({ name: r.name, path: `room://${r.roomId}`, source: 'host' as const })),
       send: (channel, ...args) => { sent.push([channel, ...args]); },
       onAgentEvent: (key, env, name) => { agentEvents.push([key, env, name]); },
+      music: {
+        library: () => ({ ...musicLibrary }),
+        chooseFolder: async () => {
+          musicChooseCalls++;
+          return { ...musicLibrary, folder: 'C:\Músicas' };
+        },
+      },
     };
   }
 
@@ -124,6 +134,7 @@ describe('ipc', () => {
     launched = [];
     imported = [];
     openAgents = new Map();
+    musicChooseCalls = 0;
   });
 
   it('ipc routes chat requests to the host client and rejects unknown hosts', async () => {
@@ -456,6 +467,15 @@ describe('ipc', () => {
 
     ipc.receive(IPC.awayDismiss, []);
     expect(await ipc.handle(IPC.awayGet, [])).toEqual({ ok: true, value: null });
+  });
+
+  it('music: the page reads the library and asks to choose the folder, never sending a path', async () => {
+    const ipc = createIpc(deps());
+    expect(await ipc.handle(IPC.musicGet, [])).toEqual({ ok: true, value: musicLibrary });
+    expect(await ipc.handle(IPC.musicChooseFolder, ['C:\Windows'])).toEqual({
+      ok: true, value: { ...musicLibrary, folder: 'C:\Músicas' },
+    });
+    expect(musicChooseCalls).toBe(1); // the folder comes from the Windows dialog, not from the page's argument
   });
 
   it('opening and leaving a chat marks its agent as seen', () => {

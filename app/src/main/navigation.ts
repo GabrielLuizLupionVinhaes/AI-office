@@ -64,6 +64,8 @@ export const OFFICE_CSP = [
   "font-src 'self' data:",
   "connect-src 'self' ws://127.0.0.1:*",
   "worker-src 'self' blob:",
+  // "Minhas músicas": o áudio vem só do esquema do app, que entrega um arquivo listado por número (myMusic.ts).
+  "media-src 'self' escritorio-music:",
   "object-src 'none'",
   "base-uri 'none'",
   "frame-ancestors 'none'",

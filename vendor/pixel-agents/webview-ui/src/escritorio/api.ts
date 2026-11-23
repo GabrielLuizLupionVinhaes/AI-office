@@ -100,6 +100,30 @@ export interface EscritorioApi {
     dismiss(): void;
     onChange(fn: (text: string | null) => void): () => void;
   };
+  /**
+   * "Minhas músicas": os arquivos de áudio de uma pasta do PC escolhida pelo usuário. Cada faixa toca em
+   * `escritorio-music://track/<id>` (o número da última listagem); a página nunca manda caminho.
+   */
+  music: {
+    /** Lista de novo a pasta escolhida. */
+    get(): Promise<MusicLibrary>;
+    /** Abre o seletor de pastas do Windows; cancelado, devolve a listagem de antes. */
+    chooseFolder(): Promise<MusicLibrary>;
+  };
+}
+
+export interface MusicTrack {
+  id: number;
+  /** O nome do arquivo, sem a extensão. */
+  title: string;
+}
+
+export interface MusicLibrary {
+  /** A pasta escolhida (null: nenhuma ainda). */
+  folder: string | null;
+  tracks: MusicTrack[];
+  /** A pasta não pôde ser lida (ex.: apagada). */
+  error: string | null;
 }
 
 declare global {

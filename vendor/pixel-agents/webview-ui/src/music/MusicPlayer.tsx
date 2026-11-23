@@ -11,6 +11,8 @@ import {
   MUSIC_VISUALIZER_BARS,
   MUSIC_VISUALIZER_HEIGHT_PX,
 } from '../constants.js';
+import { myMusic, useMyMusic } from '../escritorio/myMusic.js'; // escritorio-ia: Minhas músicas
+import { myMusicStatus } from '../escritorio/MyMusicSection.js'; // escritorio-ia
 import { useDismiss } from '../hooks/useDismiss.js';
 import { findTouch } from '../touch/touchPrimitives.js';
 import { MOODS } from './moods.js';
@@ -176,6 +178,10 @@ export function MusicPlayer({ mobile }: { mobile: boolean }) {
   useEffect(() => clearRadioLift, []);
 
   const { song } = radio;
+  // escritorio-ia: com "Minhas músicas" escolhida, os botões, o título e a barra são os da estação.
+  const mine = useMyMusic();
+  const onMine = mine.active;
+  const playing = onMine ? mine.playing : radio.playing;
   if (radio.hidden) return null;
 
   const body = (
@@ -193,18 +199,18 @@ export function MusicPlayer({ mobile }: { mobile: boolean }) {
       >
         <Button
           size="icon_lg"
-          variant={radio.playing ? 'active' : 'default'}
+          variant={playing ? 'active' : 'default'}
           className="w-32! h-32! shrink-0"
-          onClick={() => void officeRadio.toggle()}
-          aria-label={radio.playing ? 'Pause music' : 'Play music'}
-          title={radio.playing ? 'Pause music' : 'Play music'}
+          onClick={() => void (onMine ? myMusic.toggle() : officeRadio.toggle())}
+          aria-label={playing ? 'Pause music' : 'Play music'}
+          title={playing ? 'Pause music' : 'Play music'}
         >
-          <PixelIcon name={radio.playing ? 'pause' : 'next'} />
+          <PixelIcon name={playing ? 'pause' : 'next'} />
         </Button>
         <Button
           size="icon_lg"
           className="w-32! h-32! shrink-0"
-          onClick={() => officeRadio.skip()}
+          onClick={() => (onMine ? myMusic.next() : officeRadio.skip())}
           aria-label="Next tune"
           title="Next tune"
         >
@@ -212,15 +218,28 @@ export function MusicPlayer({ mobile }: { mobile: boolean }) {
         </Button>
         {fit.title && (
           <div className="flex-1 min-w-0 flex flex-col gap-2 leading-none ml-2">
-            <span className="text-xs text-text truncate" title={song.name}>
-              {song.name}
-            </span>
-            <span className="text-2xs text-text-muted truncate">
-              {MOODS[song.moodKey].label} · {keyLabel(song)}
-            </span>
+            {onMine ? (
+              <>
+                <span className="text-xs text-text truncate" title={mine.current?.title}>
+                  {mine.current?.title ?? 'Minhas músicas'}
+                </span>
+                <span className="text-2xs text-text-muted truncate">
+                  Minhas músicas · {myMusicStatus(mine)}
+                </span>
+              </>
+            ) : (
+              <>
+                <span className="text-xs text-text truncate" title={song.name}>
+                  {song.name}
+                </span>
+                <span className="text-2xs text-text-muted truncate">
+                  {MOODS[song.moodKey].label} · {keyLabel(song)}
+                </span>
+              </>
+            )}
           </div>
         )}
-        {fit.visualizer && <Visualizer playing={radio.playing} />}
+        {fit.visualizer && <Visualizer playing={!onMine && radio.playing} />}
         <VolumeControl volume={radio.volume} />
         <Button
           size="icon_lg"
@@ -235,7 +254,7 @@ export function MusicPlayer({ mobile }: { mobile: boolean }) {
         </Button>
         {/* The tune's progress, along the panel's foot. */}
         <div className="absolute left-0 right-0 bottom-0 h-2 bg-bg-dark" aria-hidden="true">
-          <div className="h-full bg-accent" style={{ width: `${radio.progress * 100}%` }} />
+          <div className="h-full bg-accent" style={{ width: `${(onMine ? mine.progress : radio.progress) * 100}%` }} />
         </div>
       </div>
     </>

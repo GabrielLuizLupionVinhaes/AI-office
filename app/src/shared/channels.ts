@@ -24,6 +24,10 @@ export const IPC = {
   chatSummaryOf: 'chat:summaryOf',
   /** O resumo de ausência ainda não dispensado (ou null). */
   awayGet: 'app:awayGet',
+  /** "Minhas músicas": a pasta escolhida e as faixas dela. */
+  musicGet: 'music:get',
+  /** Abre o seletor de pastas do Windows; a pasta nunca vem da página. */
+  musicChooseFolder: 'music:chooseFolder',
   // renderer → main, sem resposta (ipcRenderer.send / ipcMain.on)
   /** O preload acabou de carregar: uma página nova (ou recarregada) começa sem assinaturas nem chat em foco. */
   rendererReady: 'app:rendererReady',

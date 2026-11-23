@@ -4,7 +4,8 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
 
 import type {
-  AgentKey, AgentSummary, ClientRequest, DirListing, EscritorioApi, EventEnvelope, HostView, Room, SessionSummary,
+  AgentKey, AgentSummary, ClientRequest, DirListing, EscritorioApi, EventEnvelope, HostView, MusicLibrary, Room,
+  SessionSummary,
 } from '../../../vendor/pixel-agents/webview-ui/src/escritorio/api.js';
 import { IPC, type IpcResult } from '../shared/channels.js';
 
@@ -88,6 +89,10 @@ const api: EscritorioApi = {
       ipcRenderer.send(IPC.awayDismiss);
     },
     onChange: (fn) => listen(IPC.awayChanged, (text) => fn(typeof text === 'string' ? text : null)),
+  },
+  music: {
+    get: () => invoke<MusicLibrary>(IPC.musicGet),
+    chooseFolder: () => invoke<MusicLibrary>(IPC.musicChooseFolder),
   },
 };
 

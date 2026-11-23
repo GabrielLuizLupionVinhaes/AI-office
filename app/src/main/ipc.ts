@@ -6,6 +6,7 @@ import type { Directory } from '../../../vendor/pixel-agents/core/src/messages.j
 import type * as Api from '../../../vendor/pixel-agents/webview-ui/src/escritorio/api.js';
 import { IPC, type IpcResult } from '../shared/channels.js';
 import type { HostView } from './hosts.js';
+import type { MusicLibrary } from './myMusic.js';
 import type { AgentKey } from './remoteBridge.js';
 import { roomPath, type Room } from './rooms.js';
 
@@ -42,6 +43,8 @@ export interface IpcDeps {
   send(channel: string, ...args: unknown[]): void;
   /** Todo envelope de todo agente (os avisos do Windows decidem se mostram algo). */
   onAgentEvent?(key: AgentKey, envelope: EventEnvelope, agentName: string): void;
+  /** "Minhas músicas" (myMusic.ts); `chooseFolder` abre o seletor do Windows. */
+  music: { library(): MusicLibrary; chooseFolder(): Promise<MusicLibrary> };
   log?(message: string, error?: unknown): void;
 }
 
@@ -266,6 +269,9 @@ export function createIpc(deps: IpcDeps): Ipc {
     [IPC.chatSummaryOf, ([key]) => deps.bridge.summaryOf(agentKeyArg(key))],
     [IPC.chatRequest, ([key, request]) => chatRequest(key, request)],
     [IPC.awayGet, () => away],
+    [IPC.musicGet, () => deps.music.library()],
+    // Os argumentos da página são ignorados: a pasta vem só do seletor do Windows.
+    [IPC.musicChooseFolder, () => deps.music.chooseFolder()],
   ]);
 
   function resetRenderer(): void {
@@ -398,4 +404,5 @@ export type ApiTypesMatch = [
   Check<Same<Api.HostView, HostView>>,
   Check<Same<Api.Room, Room>>,
   Check<Same<Api.AgentKey, AgentKey>>,
+  Check<Same<Api.MusicLibrary, MusicLibrary>>,
 ];

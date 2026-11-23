@@ -59,6 +59,8 @@ describe('navigation', () => {
     expect(directives.get('font-src')).toEqual(["'self'", 'data:']);
     expect(directives.get('connect-src')).toEqual(["'self'", 'ws://127.0.0.1:*']);
     expect(directives.get('worker-src')).toEqual(["'self'", 'blob:']); // the vendor music clock
+    // "Minhas músicas": audio only from the office and the app's own track scheme (one listed file per number).
+    expect(directives.get('media-src')).toEqual(["'self'", 'escritorio-music:']);
     expect(directives.get('object-src')).toEqual(["'none'"]);
     expect(directives.get('base-uri')).toEqual(["'none'"]);
     expect(directives.get('frame-ancestors')).toEqual(["'none'"]);

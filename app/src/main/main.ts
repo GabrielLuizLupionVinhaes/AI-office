@@ -4,9 +4,10 @@
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 import {
-  app, BrowserWindow, dialog, ipcMain, Notification, safeStorage, session, shell,
+  app, BrowserWindow, dialog, ipcMain, net, Notification, protocol, safeStorage, session, shell,
   type IpcMainEvent, type IpcMainInvokeEvent,
 } from 'electron';
 import type { Cipher } from '@escritorio-ia/connection';
@@ -20,6 +21,7 @@ import {
   allowFrameNavigation, allowWebPermission, isAllowedNavigation, officeResponseHeaders, originOf, routeNavigation,
   routeWindowOpen,
 } from './navigation.js';
+import { mimeFor, MUSIC_SCHEME, MyMusic, trackIdFromUrl, type MusicLibrary } from './myMusic.js';
 import { createNotifier, deliverNotification, type NotificationKind, type NotificationText } from './notifications.js';
 import { resolveAppPaths } from './paths.js';
 import { startMenuShortcut } from './startMenu.js';
@@ -212,6 +214,16 @@ function createUi(parts: BootParts): void {
   ses.setPermissionCheckHandler((_contents, permission, requestingOrigin) =>
     allowWebPermission(permission, requestingOrigin, officeOrigin));
 
+  // "Minhas músicas": a página toca `escritorio-music://track/<n>`; só um arquivo da última listagem é entregue.
+  const music = new MyMusic({ settingsFile: path.join(parts.paths.appData, 'music.json') });
+  ses.protocol.handle(MUSIC_SCHEME, (request) => serveTrack(music, request.url));
+  const chooseMusicFolder = async (): Promise<MusicLibrary> => {
+    const options = { title: 'Escolha a pasta das suas músicas', properties: ['openDirectory' as const] };
+    const picked = win && !win.isDestroyed() ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options);
+    const folder = picked.canceled ? undefined : picked.filePaths[0];
+    return folder ? music.setFolder(folder) : music.library();
+  };
+
   const notify = createNotifier({
     show: showNotification,
     focusWindow,
@@ -228,6 +240,7 @@ function createUi(parts: BootParts): void {
     directories: () => listDirectories([], parts.rooms.toDirectories()),
     send: sendToWindow,
     onAgentEvent: notify,
+    music: { library: () => music.library(), chooseFolder: chooseMusicFolder },
     log,
   });
   registerIpc(ipc, officeOrigin);
@@ -235,6 +248,20 @@ function createUi(parts: BootParts): void {
   win = createWindow(officeOrigin);
   if (SMOKE) watchSmoke(win, officeOrigin);
   win.loadURL(parts.office.url).catch((error: unknown) => log('falha ao carregar o escritório', error));
+}
+
+/** Uma faixa de "Minhas músicas" (o arquivo é lido em fluxo); 404 para o que não for uma faixa listada. */
+async function serveTrack(music: MyMusic, url: string): Promise<Response> {
+  const id = trackIdFromUrl(url);
+  const file = id === null ? null : music.fileFor(id);
+  if (!file) return new Response('Faixa não encontrada.', { status: 404 });
+  try {
+    const res = await net.fetch(pathToFileURL(file).href);
+    return new Response(res.body, { status: 200, headers: { 'content-type': mimeFor(file) } });
+  } catch (error) {
+    log('falha ao ler uma faixa de Minhas músicas', error);
+    return new Response('Faixa ilegível.', { status: 500 });
+  }
 }
 
 // ── Verificação (--smoke) ─────────────────────────────────────────────
@@ -250,6 +277,7 @@ const PROBE = `(async () => {
     rooms: ['list', 'add', 'remove', 'listDirs', 'launch', 'listSessions', 'importSession', 'agentCounts'],
     chat: ['keyOf', 'summaryOf', 'request', 'subscribe', 'onAgentSummary', 'onResync', 'setFocused'],
     away: ['get', 'dismiss', 'onChange'],
+    music: ['get', 'chooseFolder'],
   };
   for (const [group, names] of Object.entries(shape)) {
     for (const name of names) if (typeof (api[group] || {})[name] !== 'function') problems.push(group + '.' + name + ' ausente');
@@ -423,6 +451,10 @@ function main(): void {
   // Os dados do Chromium (cache, a chave do safeStorage…) ficam junto dos do app, e no mesmo lugar no dev e no
   // pacote: sem isto seriam %APPDATA%\@escritorio-ia\app (dev) ou %APPDATA%\Escritorio de IAs (portátil).
   app.setPath('userData', path.join(resolveAppPaths(process.env, os.homedir()).appData, 'electron'));
+  // Antes do `ready`: o esquema de "Minhas músicas" toca em fluxo (o <audio> da página lê aos pedaços).
+  protocol.registerSchemesAsPrivileged([
+    { scheme: MUSIC_SCHEME, privileges: { standard: true, secure: true, stream: true } },
+  ]);
 
   if (!app.requestSingleInstanceLock()) {
     if (SMOKE) smokeLine('SMOKE_FAIL outra instância do app já está aberta');
