@@ -103,3 +103,39 @@ Observações:
 - A retomada por cursor pela ferramenta `watch` ficou para o teste de queda do Plano 2 (o `watch` só termina com Ctrl+C); ela está coberta pelos testes automáticos e pelo spike.
 - `approve_plan` com troca de modo depois do plano não foi exercitado pela linha de comando; fica para o aceite com o app.
 - `host.info.claudeCodeVersion` ainda vem `null`.
+
+## 7. Fase 1 · Plano 2 — conexão no servidor real (2026-11-23)
+
+Ferramenta `node tools/connect.mjs vps-API <comando>`, que usa o pacote `@escritorio-ia/connection` (`HostConnection`) do mesmo jeito que o app vai usar. A senha entrou só pelo ambiente, sem ser lembrada. A pasta de teste foi `/root/escritorio-ia-teste`.
+
+| Verificação | Resultado |
+|---|---|
+| Atualização feita pela conexão (`0.1.0+f96c00e9` → `0.1.0+2bea50f4`) | `connecting → installing → tunneling → connected`. `host.info`: `isRoot: true`, SDK `0.3.330`, assinatura Claude Ultra, 14 modelos, modos `default/acceptEdits/plan/auto` |
+| Conversa (Haiku) | `turn_end` `success`, resposta começando com `ok` |
+| Queda do túnel no meio da resposta (o processo `ssh.exe` do túnel foi encerrado) | `reconnecting → connecting → tunneling → connected`: `RECONNECTS 1`, `GAPS 0`, `DUPLICATES 0` e turno `success` |
+| Parar o serviço | `parado`, e na segunda chamada `nada_a_parar`, com 0 processos nossos no servidor |
+| Iniciar sem atualizar (`--start-only`) | conectou, e a trava da instalação estava livre (a da instalação anterior tinha sido liberada) |
+| Atualizar com o serviço rodando (versão forçada só no pacote local) | o instalador achou o serviço pelo executável e mandou TERM ("encerrado" no log). Só depois trocou `app` → `app.old` e iniciou o novo. Ficou 1 processo do serviço |
+| Estado final | `0.1.0+2bea50f4` instalada, serviço parado, 0 processos nossos |
+
+Conferências feitas só com leitura, com o serviço rodando:
+- **Processo:** `node service.mjs` na pasta do app, com executável `~/.escritorio-ia/runtime/node/bin/node` e umask `0022`, a de quem chamou.
+- **Permissões:** `service/` e `app/` com 700. `server.json`, `state.json` e `install.lock` com 600. O cache do npm (700) fica em `~/.escritorio-ia/npm-cache`, e o log do `npm ci` ficou lá.
+- Não apareceu nenhum `nohup.out`.
+
+**Achado corrigido no teste.** No Node 24 o `/proc/<pid>/comm` do serviço é `MainThread`, não `node`, por isso a varredura do instalador e a parada da ferramenta nunca achavam o serviço. As duas passaram a reconhecê-lo assim:
+- o executável é o Node privado: `readlink /proc/<pid>/exe` aponta para dentro de `~/.escritorio-ia/runtime/`;
+- a pasta é a do app;
+- o argv é exatamente `node service.mjs`.
+
+Nada errado chegou a acontecer, porque não havia serviço antigo rodando na primeira instalação.
+
+Observações:
+- Cada conversa, e também a consulta de modelos do `host.info`, inicia o Claude Code como root. Ele carrega os servidores MCP configurados no `~/.claude` do root, via `npx`, como acontece no VS Code. Isso grava logs em `~/.npm/_logs`, que não vêm dos nossos scripts.
+- A primeira conexão usou o `known_hosts` próprio da ferramenta, já com a chave do servidor registrada na Fase 0.
+- O que ficou em `~/.escritorio-ia`:
+  - `runtime/` (Node);
+  - `service/app`, `service/app.old`, `service/data` (agentes de teste, fechados) e `service/logs`;
+  - `npm-cache/` (178 MB) e `install.lock`;
+  - `spike/` (429 MB), que é da Fase 0 e pode ser apagada.
+- O que ficou no Windows: `%LOCALAPPDATA%\escritorio-ia\askpass\` (o auxiliar, sem a senha) e `%LOCALAPPDATA%\escritorio-ia\cli\` (`known_hosts` e o pacote).
