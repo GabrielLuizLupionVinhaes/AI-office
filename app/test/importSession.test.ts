@@ -120,7 +120,7 @@ describe('RemoteBridge.importSession', () => {
     const t = setup();
     await expect(t.bridge.importSession('nope', { sessionId: 's', fork: false, title: 't' })).rejects.toThrow(/Sala não encontrada/);
     t.offline();
-    await expect(t.bridge.importSession(t.room.roomId, { sessionId: 's', fork: false, title: 't' })).rejects.toThrow(/offline/);
+    await expect(t.bridge.importSession(t.room.roomId, { sessionId: 's', fork: false, title: 't' })).rejects.toThrow(/está desconectado/);
     expect(t.client.requests).toEqual([]);
   });
 

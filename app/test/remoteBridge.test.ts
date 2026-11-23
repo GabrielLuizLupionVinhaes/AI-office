@@ -478,7 +478,7 @@ describe('RemoteBridge', () => {
     const offline = t.connect('vps-x'); // another server, unrelated
     offline.welcome([summary('x1')]);
     t.clients.delete('vps-x');
-    await expect(t.bridge.close(t.idOf('vps-x', 'x1'))).rejects.toThrow(/offline/);
+    await expect(t.bridge.close(t.idOf('vps-x', 'x1'))).rejects.toThrow(/vps-x está desconectado/);
     expect(offline.requests).toEqual([]);
   });
 
@@ -588,7 +588,10 @@ describe('RemoteBridge', () => {
     await expect(t.bridge.launch('C:\\Users\\Ana\\projeto', 0)).rejects.toThrow(/sala/);
     await expect(t.bridge.launch('room://nope', 0)).rejects.toThrow(/Sala não encontrada/);
     t.clients.delete('vps-a');
-    await expect(t.bridge.launch(`room://${room.roomId}`, 0)).rejects.toThrow(/offline/);
+    // The message says where to connect: the user did nothing wrong, the server just is not connected yet.
+    await expect(t.bridge.launch(`room://${room.roomId}`, 0)).rejects.toThrow(
+      `O servidor ${room.hostAlias} está desconectado. Abra "Salas" e clique em "Conectar".`,
+    );
     expect(a.requests).toHaveLength(2);
   });
 

@@ -4,6 +4,7 @@ import type { DirListing, EscritorioApi, HostView } from '../../src/escritorio/a
 import {
   browserEntries,
   connectRoomHost,
+  roomConnectAction,
   createRoomModalController,
   defaultRoomName,
   isAbsoluteRemotePath,
@@ -97,12 +98,18 @@ describe('saveRoom', () => {
 });
 
 describe('nova sala: nunca conecta sozinha (servidores compartilhados)', () => {
-  const view = (alias: string, state: HostView['status']['state']): HostView => ({
+  const view = (
+    alias: string,
+    state: HostView['status']['state'],
+    known: Partial<Pick<HostView, 'rememberedPassword' | 'keyAuth'>> = {},
+  ): HostView => ({
     alias,
     hostName: null,
     user: null,
     inUse: false,
     rememberedPassword: false,
+    keyAuth: false,
+    ...known,
     status: { state, message: null, deferredUpdate: false, serviceVersion: null },
   });
   const hosts = [
@@ -160,16 +167,30 @@ describe('nova sala: nunca conecta sozinha (servidores compartilhados)', () => {
     });
   });
 
-  it('o botão Conectar chama hosts.connect uma vez, sem senha', async () => {
+  it('o botão Conectar de um servidor desconhecido pede a senha, sem nenhuma tentativa', async () => {
     const { api, connect } = fakeApi();
+    expect(roomConnectAction(hosts[0])).toBe('password');
+    expect(roomConnectAction(hosts[1])).toBe('password');
+    await createRoomModalController(api).connect(hosts[0]);
+    expect(connect).not.toHaveBeenCalled();
+  });
+
+  it('com senha lembrada ou login por chave antes, Conectar chama hosts.connect uma vez, sem senha', async () => {
+    const { api, connect } = fakeApi();
+    const remembered = view('alfa', 'idle', { rememberedPassword: true });
+    const byKey = view('beta', 'error', { keyAuth: true });
+    expect(roomConnectAction(remembered)).toBe('connect');
+    expect(roomConnectAction(byKey)).toBe('connect');
     const modal = createRoomModalController(api);
     modal.select(modal.open(), 'alfa');
-    await modal.connect(hosts[0]);
+    await modal.connect(remembered);
     expect(connect).toHaveBeenCalledTimes(1);
     expect(connect).toHaveBeenCalledWith('alfa');
     // Fora de "Conectar" (sem servidor, precisa de senha, conectado, em andamento) o clique não conecta.
     for (const h of [undefined, hosts[2], hosts[3], hosts[4], hosts[5]]) await connectRoomHost(api, h);
     expect(connect).toHaveBeenCalledTimes(1);
+    expect([undefined, hosts[3], hosts[4], hosts[5]].map((h) => roomConnectAction(h))).toEqual(['none', 'none', 'none', 'none']);
+    expect(roomConnectAction(hosts[2])).toBe('password');
   });
 
   it('uma falha do connect não escapa do clique', async () => {
@@ -177,7 +198,7 @@ describe('nova sala: nunca conecta sozinha (servidores compartilhados)', () => {
       throw new Error('O app está encerrando: não é possível conectar.');
     });
     const api = { hosts: { connect } } as unknown as EscritorioApi;
-    await expect(connectRoomHost(api, hosts[1])).resolves.toBeUndefined();
+    await expect(connectRoomHost(api, view('beta', 'error', { rememberedPassword: true }))).resolves.toBeUndefined();
     expect(connect).toHaveBeenCalledTimes(1);
   });
 });

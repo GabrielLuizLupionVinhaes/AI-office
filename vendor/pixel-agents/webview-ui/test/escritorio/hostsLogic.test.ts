@@ -5,7 +5,9 @@ import {
   chipAction,
   chipTitle,
   confirmTarget,
+  dialogStillUseful,
   disconnectQuestion,
+  keyLoginAllowed,
   onChipClick,
   statusText,
   submitPassword,
@@ -14,6 +16,7 @@ import {
 function host(
   state: HostView['status']['state'],
   extra: Partial<HostView['status']> = {},
+  known: Partial<Pick<HostView, 'rememberedPassword' | 'keyAuth'>> = {},
 ): HostView {
   return {
     alias: 'vps',
@@ -21,6 +24,8 @@ function host(
     user: null,
     inUse: true,
     rememberedPassword: false,
+    keyAuth: false,
+    ...known,
     status: { state, message: null, deferredUpdate: false, serviceVersion: null, ...extra },
   };
 }
@@ -41,13 +46,35 @@ describe('statusText', () => {
 
 describe('chipAction', () => {
   it('escolhe a ação do clique', () => {
-    expect(chipAction('needs_password')).toBe('password');
-    expect(chipAction('auth_required')).toBe('password');
-    expect(chipAction('connected')).toBe('confirmDisconnect');
-    for (const s of ['error', 'unsupported', 'idle'] as const)
-      expect(chipAction(s)).toBe('connect');
-    expect(chipAction('host_key_changed')).toBe('none');
-    expect(chipAction('connecting')).toBe('none');
+    expect(chipAction(host('needs_password'))).toBe('password');
+    expect(chipAction(host('auth_required'))).toBe('password');
+    expect(chipAction(host('connected'))).toBe('confirmDisconnect');
+    expect(chipAction(host('host_key_changed'))).toBe('none');
+    expect(chipAction(host('connecting'))).toBe('none');
+  });
+  it('parado ou em erro, sem saber como o servidor entra, pede a senha (nunca tenta só a chave antes)', () => {
+    for (const s of ['error', 'unsupported', 'idle'] as const) expect(chipAction(host(s))).toBe('password');
+  });
+  it('com senha lembrada ou um login só com a chave antes, conecta direto', () => {
+    for (const s of ['error', 'unsupported', 'idle'] as const) {
+      expect(chipAction(host(s, {}, { rememberedPassword: true }))).toBe('connect');
+      expect(chipAction(host(s, {}, { keyAuth: true }))).toBe('connect');
+    }
+  });
+});
+
+describe('keyLoginAllowed / dialogStillUseful', () => {
+  it('a senha em branco (entrar só com a chave) só vale enquanto o app não sabe que o servidor pede senha', () => {
+    for (const s of ['idle', 'error', 'unsupported'] as const) expect(keyLoginAllowed(host(s))).toBe(true);
+    for (const s of ['needs_password', 'auth_required'] as const) expect(keyLoginAllowed(host(s))).toBe(false);
+    expect(keyLoginAllowed(undefined)).toBe(false);
+  });
+  it('o diálogo fecha quando a conexão anda ou o servidor some', () => {
+    for (const s of ['idle', 'error', 'unsupported', 'needs_password', 'auth_required'] as const)
+      expect(dialogStillUseful(s)).toBe(true);
+    for (const s of ['connecting', 'installing', 'tunneling', 'reconnecting', 'connected', 'host_key_changed'] as const)
+      expect(dialogStillUseful(s)).toBe(false);
+    expect(dialogStillUseful(undefined)).toBe(false);
   });
 });
 
@@ -70,13 +97,18 @@ describe('onChipClick', () => {
     expect(h.connect).not.toHaveBeenCalled();
     expect(chipTitle(waiting)).toBe('Digite a senha do servidor.');
   });
-  it('parado ou em erro conecta; em andamento não faz nada', () => {
+  it('parado ou em erro: pede a senha, ou conecta se a senha é lembrada; em andamento não faz nada', () => {
     const h = handlers();
     onChipClick(host('idle'), h);
     onChipClick(host('error'), h);
+    expect(h.askPassword).toHaveBeenCalledTimes(2);
+    expect(h.connect).not.toHaveBeenCalled();
+    onChipClick(host('idle', {}, { rememberedPassword: true }), h);
+    onChipClick(host('error', {}, { keyAuth: true }), h);
     onChipClick(host('connecting'), h);
     onChipClick(host('host_key_changed'), h);
     expect(h.connect).toHaveBeenCalledTimes(2);
+    expect(h.askPassword).toHaveBeenCalledTimes(2);
     expect(h.askDisconnect).not.toHaveBeenCalled();
   });
 });
@@ -108,6 +140,13 @@ describe('submitPassword', () => {
       value: '',
       remember: false,
     });
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+  it('em branco, com a opção de entrar só com a chave, conecta sem senha', () => {
+    const onSubmit = vi.fn();
+    const onKeyOnly = vi.fn();
+    expect(submitPassword({ value: '', remember: true }, onSubmit, onKeyOnly)).toEqual({ value: '', remember: false });
+    expect(onKeyOnly).toHaveBeenCalledTimes(1);
     expect(onSubmit).not.toHaveBeenCalled();
   });
   it('envia e limpa o campo (lembrar vem da caixa)', () => {

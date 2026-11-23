@@ -8,7 +8,9 @@ import { ConversationsModal } from './ConversationsModal.js';
 import {
   chipTitle,
   confirmTarget,
+  dialogStillUseful,
   disconnectQuestion,
+  keyLoginAllowed,
   onChipClick,
   statusText,
   visibleHosts,
@@ -124,13 +126,12 @@ export function HostsBar() {
   // O balão só vale enquanto o servidor continua conectado.
   const confirming = confirmTarget(hosts, confirmFor);
 
-  // Fecha o diálogo quando o servidor deixa de pedir senha (conectou ou falhou de outro jeito).
+  // Fecha o diálogo quando a conexão anda (conectando, conectado) ou o servidor some da lista.
   const passwordHost = hosts.find((h) => h.alias === passwordFor);
-  const stillNeeds =
-    passwordHost?.status.state === 'needs_password' || passwordHost?.status.state === 'auth_required';
+  const stillUseful = dialogStillUseful(passwordHost?.status.state);
   useEffect(() => {
-    if (passwordFor !== null && !stillNeeds) setPasswordFor(null);
-  }, [passwordFor, stillNeeds]);
+    if (passwordFor !== null && !stillUseful) setPasswordFor(null);
+  }, [passwordFor, stillUseful]);
 
   if (!api) return null;
   return (
@@ -153,6 +154,7 @@ export function HostsBar() {
       <RoomsPanel
         isOpen={roomsOpen}
         onClose={() => setRoomsOpen(false)}
+        onConnect={onChip}
         onConversations={(room) => {
           setRoomsOpen(false);
           setConversationsRoom(room);
@@ -162,9 +164,10 @@ export function HostsBar() {
       <PasswordDialog
         alias={passwordFor}
         message={passwordHost?.status.message ?? null}
+        allowKeyOnly={keyLoginAllowed(passwordHost)}
         onClose={() => setPasswordFor(null)}
         onSubmit={(alias, password) => {
-          void api.hosts.connect(alias, password).catch(() => {});
+          void (password ? api.hosts.connect(alias, password) : api.hosts.connect(alias)).catch(() => {});
           setPasswordFor(null);
         }}
       />

@@ -85,6 +85,18 @@ describe('PasswordForm', () => {
   });
 });
 
+describe('PasswordForm: primeira conexão', () => {
+  it('explica que a senha fica em branco para quem entra com chave SSH', () => {
+    const props = {
+      alias: 'vps', message: null, value: '', remember: false,
+      onValue: () => {}, onRemember: () => {}, onSubmit: () => {}, onCancel: () => {},
+    };
+    const first = renderToStaticMarkup(<PasswordForm {...props} allowKeyOnly />);
+    expect(first).toContain('Deixe em branco se este servidor entra com chave SSH.');
+    expect(renderToStaticMarkup(<PasswordForm {...props} />)).not.toContain('chave SSH');
+  });
+});
+
 describe('FolderList', () => {
   it('lista o pai e as pastas, com "Usar esta pasta"', () => {
     const html = renderToStaticMarkup(

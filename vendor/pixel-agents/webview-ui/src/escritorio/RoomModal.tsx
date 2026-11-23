@@ -8,11 +8,13 @@ import { Button } from '../components/ui/Button.js';
 import { Modal } from '../components/ui/Modal.js';
 import { FolderBrowser } from './FolderBrowser.js';
 import { PasswordDialog } from './PasswordDialog.js';
+import { dialogStillUseful, keyLoginAllowed } from './hostsLogic.js';
 import {
   createRoomModalController,
   defaultRoomName,
   openRoomForm,
   ROOM_HOST_PLACEHOLDER,
+  roomConnectAction,
   type RoomForm,
   type RoomHostStep,
   roomHostStep,
@@ -41,6 +43,9 @@ export function RoomHostControls({
   return (
     <div className="flex flex-col items-start gap-4">
       {message && <div className="text-xs text-text-muted">{message}</div>}
+      {step === 'connect' && !message && (
+        <div className="text-xs text-text-muted">Conecte para escolher a pasta no servidor.</div>
+      )}
       {step === 'connect' && (
         <Button size="sm" data-testid="room-connect" onClick={onConnect}>
           Conectar
@@ -75,10 +80,11 @@ export function RoomModal({ isOpen, onClose }: RoomModalProps) {
     setPasswordFor(null);
     setTypedPath('');
   }, [isOpen]);
-  // O servidor deixou de pedir senha (conectou ou falhou de outro jeito): fecha o diálogo.
+  // A conexão andou (conectando, conectado) ou o servidor saiu da lista: fecha o diálogo.
+  const stillUseful = dialogStillUseful(host?.status.state);
   useEffect(() => {
-    if (passwordFor !== null && step !== 'password') setPasswordFor(null);
-  }, [passwordFor, step]);
+    if (passwordFor !== null && !stillUseful) setPasswordFor(null);
+  }, [passwordFor, stillUseful]);
 
   if (!api || !modal) return null;
 
@@ -120,7 +126,10 @@ export function RoomModal({ isOpen, onClose }: RoomModalProps) {
           <RoomHostControls
             step={step}
             message={message}
-            onConnect={() => void modal.connect(host)}
+            onConnect={() => {
+              if (roomConnectAction(host) === 'password') setPasswordFor(form.alias);
+              else void modal.connect(host);
+            }}
             onPassword={() => setPasswordFor(form.alias)}
           />
           <div className="flex flex-col gap-2 text-xs text-text-muted">
@@ -184,9 +193,10 @@ export function RoomModal({ isOpen, onClose }: RoomModalProps) {
       <PasswordDialog
         alias={passwordFor}
         message={message}
+        allowKeyOnly={keyLoginAllowed(host)}
         onClose={() => setPasswordFor(null)}
         onSubmit={(a, password) => {
-          void api.hosts.connect(a, password).catch(() => {});
+          void (password ? api.hosts.connect(a, password) : api.hosts.connect(a)).catch(() => {});
           setPasswordFor(null);
         }}
       />

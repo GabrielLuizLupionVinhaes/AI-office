@@ -1,23 +1,30 @@
-// escritorio-ia: arquivo novo. Painel das salas: `nome — servidor · pasta`, o estado do servidor e as ações
-// `Novo agente`, `Conversas antigas` e `Remover sala` (só sem agentes abertos; a confirmação é na própria linha).
+// escritorio-ia: arquivo novo. Painel das salas: `nome — servidor · pasta`, o estado do servidor (com `Conectar`
+// quando ele não está conectado) e as ações `Novo agente` e `Conversas antigas` (só com o servidor conectado) e
+// `Remover sala` (só sem agentes abertos; a confirmação é na própria linha).
 import { useCallback, useEffect, useState } from 'react';
 
 import { Button } from '../components/ui/Button.js';
 import { Modal } from '../components/ui/Modal.js';
-import type { Room } from './api.js';
+import type { HostView, Room } from './api.js';
 import { blockedRemovalText, canRemoveRoom } from './conversationsLogic.js';
-import { statusText } from './hostsLogic.js';
+import { chipAction, statusText } from './hostsLogic.js';
 import { errorText } from './roomLogic.js';
 import { useHosts } from './useHosts.js';
+
+/** Sem o servidor conectado, os botões de agente ficam desligados e esta dica aparece. */
+export const ROOM_OFFLINE_HINT = 'Conecte o servidor para criar agentes e abrir conversas antigas.';
 
 export function RoomsPanel({
   isOpen,
   onClose,
   onConversations,
+  onConnect,
 }: {
   isOpen: boolean;
   onClose: () => void;
   onConversations: (room: Room) => void;
+  /** `Conectar` de uma sala: o mesmo clique do chip do servidor (pede a senha ou conecta). */
+  onConnect: (host: HostView) => void;
 }) {
   const api = typeof window !== 'undefined' ? window.escritorio : undefined;
   const hosts = useHosts();
@@ -67,7 +74,10 @@ export function RoomsPanel({
         {rooms.length === 0 && <div className="text-xs text-text-muted">Nenhuma sala ainda.</div>}
         <ul className="flex flex-col gap-8 m-0 p-0 list-none">
           {rooms.map((room) => {
-            const state = hosts.find((h) => h.alias === room.hostAlias)?.status.state;
+            const host = hosts.find((h) => h.alias === room.hostAlias);
+            const state = host?.status.state;
+            const connected = state === 'connected';
+            const canConnect = host !== undefined && !connected && chipAction(host) !== 'none';
             const open = counts[room.roomId] ?? 0;
             return (
               <li
@@ -80,17 +90,38 @@ export function RoomsPanel({
               >
                 <div className="flex items-baseline justify-between gap-8">
                   <span className="text-sm text-text min-w-0 break-words">{`${room.name} — ${room.hostAlias} · ${room.path}`}</span>
-                  <span className="text-xs text-text-muted">{state ? statusText(state) : 'servidor desconhecido'}</span>
+                  <span className="flex items-center gap-8 shrink-0">
+                    <span className="text-xs text-text-muted">{state ? statusText(state) : 'servidor desconhecido'}</span>
+                    {canConnect && (
+                      <Button
+                        size="sm"
+                        variant="accent"
+                        data-testid="room-connect-host"
+                        title={host.status.message ?? undefined}
+                        onClick={() => onConnect(host)}
+                      >
+                        Conectar
+                      </Button>
+                    )}
+                  </span>
                 </div>
                 <div className="flex flex-wrap items-center gap-8">
                   <Button
                     size="sm"
                     data-testid="room-launch"
+                    disabled={!connected}
+                    title={connected ? undefined : ROOM_OFFLINE_HINT}
                     onClick={() => void run(() => api.rooms.launch(room.roomId), onClose)}
                   >
                     Novo agente
                   </Button>
-                  <Button size="sm" data-testid="room-conversations" onClick={() => onConversations(room)}>
+                  <Button
+                    size="sm"
+                    data-testid="room-conversations"
+                    disabled={!connected}
+                    title={connected ? undefined : ROOM_OFFLINE_HINT}
+                    onClick={() => onConversations(room)}
+                  >
                     Conversas antigas
                   </Button>
                   <Button
@@ -103,6 +134,7 @@ export function RoomsPanel({
                     Remover sala
                   </Button>
                 </div>
+                {!connected && <span className="text-xs text-text-muted">{ROOM_OFFLINE_HINT}</span>}
                 {!canRemoveRoom(open) && <span className="text-xs text-text-muted">{blockedRemovalText(open)}</span>}
                 {confirming === room.roomId && canRemoveRoom(open) && (
                   <div className="flex items-center gap-8 text-xs text-text">

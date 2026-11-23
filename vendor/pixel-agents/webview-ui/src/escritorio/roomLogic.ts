@@ -1,5 +1,6 @@
 // escritorio-ia: arquivo novo. Lógica pura do modal de sala e do navegador de pastas.
 import type { DirListing, EscritorioApi, HostView } from './api.js';
+import { chipAction } from './hostsLogic.js';
 
 /** O que o modal mostra antes de um servidor ser escolhido (também a primeira opção do <select>). */
 export const ROOM_HOST_PLACEHOLDER = 'Escolha um servidor';
@@ -57,9 +58,21 @@ export function roomHostStep(host: HostView | undefined): RoomHostStep {
   }
 }
 
-/** O botão `Conectar`: a única entrada do modal que conecta, e só com o servidor escolhido parado ou em erro. */
+/**
+ * O que os botões do servidor escolhido fazem: `password` abre o diálogo de senha (servidor que pede senha, ou que o
+ * app ainda não conhece: lá o campo em branco é entrar com chave); `connect` conecta direto (senha lembrada ou login
+ * por chave antes); `none` nos outros passos.
+ */
+export function roomConnectAction(host: HostView | undefined): 'password' | 'connect' | 'none' {
+  const step = roomHostStep(host);
+  if (step === 'password') return 'password';
+  if (step !== 'connect' || !host) return 'none';
+  return chipAction(host) === 'connect' ? 'connect' : 'password';
+}
+
+/** O botão `Conectar` sem diálogo: só com o servidor parado ou em erro e o app sabendo como entrar. */
 export async function connectRoomHost(api: EscritorioApi, host: HostView | undefined): Promise<void> {
-  if (!host || roomHostStep(host) !== 'connect') return;
+  if (!host || roomConnectAction(host) !== 'connect') return;
   try {
     await api.hosts.connect(host.alias);
   } catch {

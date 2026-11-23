@@ -105,12 +105,20 @@ describe('HostManager', () => {
     fs.rmSync(tmp, { recursive: true, force: true });
   });
 
+  /** hosts.json as a previous run left it. */
+  function seedMarks(marks: Record<string, Record<string, unknown>>): void {
+    fs.mkdirSync(path.dirname(paths.hostsFile), { recursive: true });
+    fs.writeFileSync(paths.hostsFile, JSON.stringify(marks));
+  }
+  const readMarksFile = () => JSON.parse(fs.readFileSync(paths.hostsFile, 'utf-8'));
+
   it('lists ssh config hosts and marks the ones with rooms', () => {
     rooms.add({ hostAlias: 'vps-b', path: '/srv/api', name: 'API' });
     const hosts = make().list();
     expect(hosts.map((h) => h.alias)).toEqual(['vps-a', 'vps-b', 'vps-c']);
     expect(hosts[0]).toEqual({
       alias: 'vps-a', hostName: '10.0.0.1', user: 'root', status: idle, inUse: false, rememberedPassword: false,
+      keyAuth: false,
     });
     expect(hosts.map((h) => h.inUse)).toEqual([false, true, false]);
     expect(hosts[1]!.user).toBeNull();
@@ -150,14 +158,59 @@ describe('HostManager', () => {
     expect(stored).not.toContain('segredo-123');
   });
 
-  it('autoConnect only connects hosts with rooms and a known password', async () => {
+  it('autoConnect only connects hosts with rooms and a remembered password or a past key login', async () => {
     rooms.add({ hostAlias: 'vps-a', path: '/a', name: 'A' });
     rooms.add({ hostAlias: 'vps-b', path: '/b', name: 'B' });
-    // vps-c has no room: never connected. vps-a and vps-b never needed a password (key based): connected.
+    rooms.add({ hostAlias: 'vps-c', path: '/c', name: 'C' });
+    seedMarks({ 'vps-a': { keyAuth: true } });
+    fs.writeFileSync(paths.passwordsFile, JSON.stringify({ 'vps-b': Buffer.from('pw').toString('base64') }));
+    // vps-c has a room but the app knows nothing about how it logs in: left alone, the UI asks on click.
     const manager = make();
     await manager.autoConnect();
     expect([...connections.keys()].sort()).toEqual(['vps-a', 'vps-b']);
     expect(connections.get('vps-a')!.connectCalls).toEqual([undefined]);
+  });
+
+  it('autoConnect never tries a host it knows nothing about (a first key-only try on a shared server)', async () => {
+    rooms.add({ hostAlias: 'vps-a', path: '/a', name: 'A' });
+    const manager = make();
+    await manager.autoConnect();
+    expect(connections.size).toBe(0);
+    expect(manager.list()[0]).toMatchObject({ status: idle, rememberedPassword: false, keyAuth: false });
+  });
+
+  it('a login with no password known marks the host as key based, and the next run connects it', async () => {
+    rooms.add({ hostAlias: 'vps-a', path: '/a', name: 'A' });
+    const first = make();
+    await first.connect('vps-a'); // the user chose "no password" (key) in the dialog
+    connections.get('vps-a')!.setState('connected');
+    expect(readMarksFile()).toEqual({ 'vps-a': { keyAuth: true } });
+    expect(first.list()[0]!.keyAuth).toBe(true);
+
+    connections.clear();
+    const second = make();
+    await second.autoConnect();
+    expect([...connections.keys()]).toEqual(['vps-a']);
+  });
+
+  it('asking for a password replaces the key mark', async () => {
+    seedMarks({ 'vps-a': { keyAuth: true } });
+    const manager = make();
+    expect(manager.list()[0]!.keyAuth).toBe(true);
+    await manager.connect('vps-a');
+    connections.get('vps-a')!.setState('needs_password', 'Digite a senha do servidor.');
+    expect(readMarksFile()).toEqual({ 'vps-a': { needsPassword: true } });
+    expect(manager.list()[0]!.keyAuth).toBe(false);
+  });
+
+  it('a password login never marks the host as key based', async () => {
+    const manager = make();
+    fs.mkdirSync(path.dirname(paths.passwordsFile), { recursive: true });
+    fs.writeFileSync(paths.passwordsFile, JSON.stringify({ 'vps-a': Buffer.from('pw').toString('base64') }));
+    await manager.connect('vps-a');
+    connections.get('vps-a')!.setState('connected');
+    expect(fs.existsSync(paths.hostsFile) ? readMarksFile() : {}).toEqual({});
+    expect(manager.list()[0]!.keyAuth).toBe(false);
   });
 
   it('auth_required is exposed so the UI can ask again', async () => {
@@ -189,10 +242,11 @@ describe('HostManager', () => {
   it('remembers that a host needs a password and skips it in autoConnect', async () => {
     rooms.add({ hostAlias: 'vps-a', path: '/a', name: 'A' });
     rooms.add({ hostAlias: 'vps-b', path: '/b', name: 'B' });
+    seedMarks({ 'vps-b': { keyAuth: true } });
     const first = make();
     await first.connect('vps-a');
     connections.get('vps-a')!.setState('needs_password', 'Digite a senha do servidor.');
-    expect(JSON.parse(fs.readFileSync(paths.hostsFile, 'utf-8'))).toEqual({ 'vps-a': { needsPassword: true } });
+    expect(readMarksFile()).toEqual({ 'vps-a': { needsPassword: true }, 'vps-b': { keyAuth: true } });
 
     // A new app run: vps-a is skipped (the UI asks for the password on click); vps-b is key based.
     connections.clear();
@@ -209,9 +263,9 @@ describe('HostManager', () => {
     await third.autoConnect();
     expect([...connections.keys()].sort()).toEqual(['vps-a', 'vps-b']);
 
-    // A password login keeps the mark; a key-based login (no password known) clears it.
+    // A password login keeps the mark; a key-based login (no password known) replaces it.
     connections.get('vps-a')!.setState('connected');
-    expect(JSON.parse(fs.readFileSync(paths.hostsFile, 'utf-8'))).toEqual({ 'vps-a': { needsPassword: true } });
+    expect(readMarksFile()).toEqual({ 'vps-a': { needsPassword: true }, 'vps-b': { keyAuth: true } });
     fs.rmSync(paths.passwordsFile);
     connections.clear();
     const fourth = make();
@@ -220,7 +274,7 @@ describe('HostManager', () => {
     // The fake keeps no password (HostConnection would): to the manager, this login was key based.
     await fourth.connect('vps-a', { value: 'pw', remember: false });
     connections.get('vps-a')!.setState('connected');
-    expect(JSON.parse(fs.readFileSync(paths.hostsFile, 'utf-8'))).toEqual({});
+    expect(readMarksFile()).toEqual({ 'vps-a': { keyAuth: true }, 'vps-b': { keyAuth: true } });
   });
 
   it('a host known to need a password asks for it instead of trying the key first', async () => {
@@ -308,6 +362,7 @@ describe('HostManager', () => {
   it('does not auto-connect a host that ended in error on the previous run', async () => {
     rooms.add({ hostAlias: 'vps-a', path: '/a', name: 'A' });
     rooms.add({ hostAlias: 'vps-b', path: '/b', name: 'B' });
+    seedMarks({ 'vps-b': { keyAuth: true } });
     fs.writeFileSync(paths.passwordsFile, JSON.stringify({ 'vps-a': Buffer.from('pw').toString('base64') }));
     const first = make();
     await first.connect('vps-a');
@@ -331,6 +386,7 @@ describe('HostManager', () => {
   it('shutdown stops a running autoConnect and refuses new connects', async () => {
     rooms.add({ hostAlias: 'vps-a', path: '/a', name: 'A' });
     rooms.add({ hostAlias: 'vps-b', path: '/b', name: 'B' });
+    seedMarks({ 'vps-a': { keyAuth: true }, 'vps-b': { keyAuth: true } });
     let release: () => void = () => {};
     const manager = make({
       connectImpl: (host) => host === 'vps-a' ? () => new Promise<void>((r) => { release = r; }) : async () => {},
@@ -348,6 +404,7 @@ describe('HostManager', () => {
   it('overlapping autoConnect calls run one sequence', async () => {
     rooms.add({ hostAlias: 'vps-a', path: '/a', name: 'A' });
     rooms.add({ hostAlias: 'vps-b', path: '/b', name: 'B' });
+    seedMarks({ 'vps-a': { keyAuth: true }, 'vps-b': { keyAuth: true } });
     const order: string[] = [];
     const manager = make({ connectImpl: (host) => async () => { order.push(host); await new Promise((r) => setTimeout(r, 10)); } });
     await Promise.all([manager.autoConnect(), manager.autoConnect()]);
@@ -367,6 +424,7 @@ describe('HostManager', () => {
     rooms.add({ hostAlias: 'vps-a', path: '/a', name: 'A' });
     rooms.add({ hostAlias: 'vps-b', path: '/b', name: 'B' });
     rooms.add({ hostAlias: 'vps-c', path: '/c', name: 'C' });
+    seedMarks({ 'vps-a': { keyAuth: true }, 'vps-b': { keyAuth: true }, 'vps-c': { keyAuth: true } });
     let running = 0;
     let maxRunning = 0;
     const order: string[] = [];

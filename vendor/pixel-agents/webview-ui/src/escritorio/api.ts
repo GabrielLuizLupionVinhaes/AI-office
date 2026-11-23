@@ -38,6 +38,8 @@ export interface HostView {
   /** Tem pelo menos uma sala. */
   inUse: boolean;
   rememberedPassword: boolean;
+  /** Já entrou só com a chave SSH (sem senha conhecida): conectar não precisa pedir senha. */
+  keyAuth: boolean;
 }
 
 /** Uma sala: uma pasta de um servidor. No escritório ela é o Directory `room://<roomId>`. */

@@ -21,9 +21,14 @@ export function statusText(state: HostState): string {
 
 export type ChipAction = 'password' | 'connect' | 'confirmDisconnect' | 'none';
 
-/** O que clicar no chip faz, por estado. Conectado, pergunta antes: o chip também é só um rótulo de estado. */
-export function chipAction(state: HostState): ChipAction {
-  switch (state) {
+/**
+ * O que clicar no chip faz. Conectado, pergunta antes: o chip também é só um rótulo de estado. Parado ou em erro,
+ * conecta direto só se o app já sabe como entrar (senha lembrada ou um login só com a chave antes); senão abre o
+ * diálogo de senha, onde o campo em branco é a escolha de entrar com chave: um servidor desconhecido nunca recebe
+ * uma tentativa só com a chave que o usuário não pediu (os servidores são compartilhados).
+ */
+export function chipAction(host: HostView): ChipAction {
+  switch (host.status.state) {
     case 'needs_password':
     case 'auth_required':
       return 'password';
@@ -32,10 +37,25 @@ export function chipAction(state: HostState): ChipAction {
     case 'error':
     case 'unsupported':
     case 'idle':
-      return 'connect';
+      return host.rememberedPassword || host.keyAuth ? 'connect' : 'password';
     default:
       return 'none'; // host_key_changed (só a mensagem) e estados em andamento
   }
+}
+
+/** Estados em que o app ainda não sabe que o servidor pede senha: a senha em branco (só a chave) vale. */
+const KEY_LOGIN_STATES: readonly HostState[] = ['idle', 'error', 'unsupported'];
+/** Estados em que o diálogo de senha ainda serve; fora deles (conectando, conectado…) ele fecha. */
+const DIALOG_STATES: readonly HostState[] = [...KEY_LOGIN_STATES, 'needs_password', 'auth_required'];
+
+/** O diálogo de senha deste servidor aceita o campo em branco (entrar só com a chave SSH). */
+export function keyLoginAllowed(host: HostView | undefined): boolean {
+  return host !== undefined && KEY_LOGIN_STATES.includes(host.status.state);
+}
+
+/** O diálogo de senha continua aberto neste estado. */
+export function dialogStillUseful(state: HostState | undefined): boolean {
+  return state !== undefined && DIALOG_STATES.includes(state);
 }
 
 export interface ChipHandlers {
@@ -47,7 +67,7 @@ export interface ChipHandlers {
 
 /** O clique no chip. Nunca desconecta direto. */
 export function onChipClick(host: HostView, handlers: ChipHandlers): void {
-  const action = chipAction(host.status.state);
+  const action = chipAction(host);
   if (action === 'password') handlers.askPassword(host.alias);
   else if (action === 'connect') handlers.connect(host.alias);
   else if (action === 'confirmDisconnect') handlers.askDisconnect(host.alias);
@@ -83,12 +103,20 @@ export interface PasswordFormState {
 
 export const EMPTY_PASSWORD_FORM: PasswordFormState = { value: '', remember: false };
 
-/** Envia a senha (se houver) e devolve o formulário já limpo. Campo vazio não faz nada. */
+/**
+ * Envia a senha (se houver) e devolve o formulário já limpo. Campo vazio: com `onKeyOnly` (o servidor pode entrar
+ * só com a chave), conecta sem senha; sem ele, não faz nada.
+ */
 export function submitPassword(
   state: PasswordFormState,
   onSubmit: (value: string, remember: boolean) => void,
+  onKeyOnly?: () => void,
 ): PasswordFormState {
-  if (state.value === '') return state;
+  if (state.value === '') {
+    if (!onKeyOnly) return state;
+    onKeyOnly();
+    return EMPTY_PASSWORD_FORM;
+  }
   onSubmit(state.value, state.remember);
   return EMPTY_PASSWORD_FORM;
 }

@@ -65,6 +65,11 @@ interface Tracked {
   lastSeq: number;
 }
 
+/** O servidor da sala não está conectado: a mensagem diz onde conectar. */
+function disconnectedText(hostAlias: string): string {
+  return `O servidor ${hostAlias} está desconectado. Abra "Salas" e clique em "Conectar".`;
+}
+
 interface HostLink { client: ServiceClient | null; unsubscribe: Array<() => void>; offline: boolean }
 
 interface Launch {
@@ -219,7 +224,7 @@ export class RemoteBridge {
     const room = this.rooms.get(roomId);
     if (!room) throw new Error('Sala não encontrada.');
     const client = this.clientFor(room.hostAlias);
-    if (!client) throw new Error(`O servidor ${room.hostAlias} está offline.`);
+    if (!client) throw new Error(disconnectedText(room.hostAlias));
     return { room, client };
   }
 
@@ -274,7 +279,7 @@ export class RemoteBridge {
     const inflight = this.closing.get(t.keyStr);
     if (inflight) return inflight;
     const client = this.clientFor(t.key.hostAlias);
-    if (!client) return Promise.reject(new Error(`O servidor ${t.key.hostAlias} está offline.`));
+    if (!client) return Promise.reject(new Error(disconnectedText(t.key.hostAlias)));
     const closing: Promise<void> = client.request({ type: 'agent.close', agentId: t.key.agentId }).then(
       () => undefined,
       (error: unknown) => {

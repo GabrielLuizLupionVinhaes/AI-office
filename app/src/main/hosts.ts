@@ -17,6 +17,8 @@ export interface HostView {
   /** Tem pelo menos uma sala. */
   inUse: boolean;
   rememberedPassword: boolean;
+  /** Já entrou só com a chave SSH (sem senha conhecida): conectar não precisa pedir senha. */
+  keyAuth: boolean;
 }
 
 export interface HostManagerDeps {
@@ -31,8 +33,13 @@ export interface HostManagerDeps {
   createConnection?: (host: string) => HostConnection;
 }
 
-/** O que `hosts.json` guarda de cada servidor. */
-interface HostMarks { needsPassword?: true; blocked?: string }
+/**
+ * O que `hosts.json` guarda de cada servidor: pede senha, terminou num estado que só o usuário resolve, ou já entrou
+ * só com a chave. Um servidor sem marca nenhuma é desconhecido: nada tenta entrar nele sozinho.
+ */
+interface HostMarks { needsPassword?: true; blocked?: string; keyAuth?: true }
+/** Uma mudança de marcas: `undefined` apaga a marca. */
+type MarksPatch = { [K in keyof HostMarks]?: HostMarks[K] | undefined };
 /** Estados em que uma nova tentativa automática só repetiria a falha. */
 const BLOCKING: readonly HostState[] = ['error', 'auth_required', 'host_key_changed', 'unsupported'];
 
@@ -101,6 +108,7 @@ export class HostManager {
       status: this.statusOf(entry.alias),
       inUse: withRooms.has(entry.alias),
       rememberedPassword: this.vault.isRemembered(entry.alias),
+      keyAuth: this.marks.get(entry.alias)?.keyAuth === true,
     }));
   }
 
@@ -115,7 +123,7 @@ export class HostManager {
       this.emit(); // a tela recebe de novo o `needs_password` e abre o diálogo
       return;
     }
-    this.setMark(alias, 'blocked', undefined); // o usuário agiu: vale tentar de novo
+    this.updateMarks(alias, { blocked: undefined }); // o usuário agiu: vale tentar de novo
     await this.connectionFor(alias).connect(password);
   }
 
@@ -124,8 +132,9 @@ export class HostManager {
   }
 
   /**
-   * Conecta, um de cada vez, os servidores que têm sala e ou têm senha lembrada ou nunca pediram senha (chave).
-   * Servidor marcado como "precisa de senha" sem senha lembrada fica parado: a interface pede ao clicar.
+   * Conecta, um de cada vez, os servidores que têm sala e ou têm senha lembrada ou já entraram só com a chave.
+   * Os outros ficam parados até o clique: um servidor desconhecido não recebe uma tentativa só com a chave (o
+   * servidor é compartilhado), e um que pede senha sem senha lembrada espera o usuário digitá-la.
    */
   autoConnect(): Promise<void> {
     // Chamadas sobrepostas dividem a mesma fila: nunca dois logins em paralelo.
@@ -142,7 +151,7 @@ export class HostManager {
       if (!withRooms.has(host.alias)) continue;
       const marks = this.marks.get(host.alias);
       if (marks?.blocked) continue; // terminou em erro, senha recusada etc.: só o usuário tenta de novo
-      if (!host.rememberedPassword && marks?.needsPassword) continue;
+      if (!host.rememberedPassword && !host.keyAuth) continue;
       await this.connectionFor(host.alias).connect();
     }
   }
@@ -236,25 +245,37 @@ export class HostManager {
     const { state } = status;
     if (state === 'connected') {
       this.online.add(alias);
-      this.setMark(alias, 'blocked', undefined);
       // Só um login por chave (sem senha conhecida) mostra que a senha deixou de ser necessária.
-      if (this.vault.get(alias) === null) this.setMark(alias, 'needsPassword', undefined);
+      const byKey = this.vault.get(alias) === null;
+      this.updateMarks(alias, byKey ? { blocked: undefined, needsPassword: undefined, keyAuth: true } : { blocked: undefined });
     } else {
       // Uma vez por episódio: saiu de `connected`, ou a tentativa com cliente assinado terminou sem chegar lá.
       if (this.online.delete(alias)) this.bridge.hostOffline(alias);
-      if (state === 'needs_password' || state === 'auth_required') this.setMark(alias, 'needsPassword', true);
-      if (BLOCKING.includes(state)) this.setMark(alias, 'blocked', state);
+      const patch: MarksPatch = {};
+      if (state === 'needs_password' || state === 'auth_required') {
+        patch.needsPassword = true;
+        patch.keyAuth = undefined;
+      }
+      if (BLOCKING.includes(state)) patch.blocked = state;
+      this.updateMarks(alias, patch);
     }
     this.emit();
   }
 
-  private setMark<K extends keyof HostMarks>(alias: string, key: K, value: HostMarks[K] | undefined): void {
+  /** Aplica as marcas (`undefined` apaga) e grava o `hosts.json` só se algo mudou. */
+  private updateMarks(alias: string, patch: MarksPatch): void {
     const current = this.marks.get(alias) ?? {};
-    if (current[key] === value) return;
     const next: HostMarks = { ...current };
-    if (value === undefined) delete next[key];
-    else next[key] = value;
-    if (next.needsPassword || next.blocked) this.marks.set(alias, next);
+    let changed = false;
+    for (const key of Object.keys(patch) as Array<keyof HostMarks>) {
+      const value = patch[key];
+      if (current[key] === value) continue;
+      changed = true;
+      if (value === undefined) delete next[key];
+      else Object.assign(next, { [key]: value });
+    }
+    if (!changed) return;
+    if (next.needsPassword || next.blocked || next.keyAuth) this.marks.set(alias, next);
     else this.marks.delete(alias);
     try {
       writeJsonAtomic(this.paths.hostsFile, Object.fromEntries(this.marks));
@@ -286,11 +307,13 @@ function readMarks(file: string): Map<string, HostMarks> {
   }
   if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return result;
   for (const [alias, value] of Object.entries(parsed)) {
-    const v = (value ?? {}) as { needsPassword?: unknown; blocked?: unknown };
+    const v = (value ?? {}) as { needsPassword?: unknown; blocked?: unknown; keyAuth?: unknown };
     const marks: HostMarks = {};
     if (v.needsPassword === true) marks.needsPassword = true;
     if (typeof v.blocked === 'string' && v.blocked !== '') marks.blocked = v.blocked;
-    if (marks.needsPassword || marks.blocked) result.set(alias, marks);
+    // Pedir senha vence: as duas juntas só vêm de um arquivo editado à mão.
+    if (v.keyAuth === true && !marks.needsPassword) marks.keyAuth = true;
+    if (marks.needsPassword || marks.blocked || marks.keyAuth) result.set(alias, marks);
   }
   return result;
 }

@@ -13,9 +13,9 @@ const session = (n: number, ageMs: number, over: Partial<SessionSummary> = {}): 
   sessionId: `s-${n}`, title: `Conversa ${n}`, lastModified: NOW - ageMs, fileSize: 2048, gitBranch: 'main', ...over,
 });
 
-function host(alias: string, state: HostView['status']['state']): HostView {
+function host(alias: string, state: HostView['status']['state'], rememberedPassword = false): HostView {
   return {
-    alias, hostName: null, user: null, inUse: true, rememberedPassword: false,
+    alias, hostName: null, user: null, inUse: true, rememberedPassword, keyAuth: false,
     status: { state, message: null, deferredUpdate: false, serviceVersion: null },
   };
 }
@@ -124,6 +124,35 @@ describe('RoomsPanel', () => {
     await waitFor(() => expect(rooms.launch).toHaveBeenCalledWith('r1'));
     fireEvent.click(within(row).getByRole('button', { name: 'Conversas antigas' }));
     expect(onConversations).toHaveBeenCalledWith(room);
+  });
+
+  it('a room whose server is not connected offers Conectar and keeps the agent buttons off', async () => {
+    const { api, rooms } = fakeApi({}, [host('vps-a', 'idle')]);
+    window.escritorio = api;
+    const onConnect = vi.fn();
+    render(<RoomsPanel isOpen onClose={() => {}} onConversations={() => {}} onConnect={onConnect} />);
+
+    const row = (await screen.findByText(/API — vps-a · \/srv\/api/)).closest('li') as HTMLElement;
+    await waitFor(() => expect(within(row).getByText('desconectado')).toBeTruthy());
+    const launch = within(row).getByRole('button', { name: 'Novo agente' });
+    const conversations = within(row).getByRole('button', { name: 'Conversas antigas' });
+    expect(launch.hasAttribute('disabled')).toBe(true);
+    expect(conversations.hasAttribute('disabled')).toBe(true);
+    expect(within(row).getByText('Conecte o servidor para criar agentes e abrir conversas antigas.')).toBeTruthy();
+    fireEvent.click(launch);
+    expect(rooms.launch).not.toHaveBeenCalled();
+
+    fireEvent.click(within(row).getByRole('button', { name: 'Conectar' }));
+    expect(onConnect).toHaveBeenCalledWith(expect.objectContaining({ alias: 'vps-a' }));
+  });
+
+  it('a connected room shows no Conectar button', async () => {
+    const { api } = fakeApi();
+    window.escritorio = api;
+    render(<RoomsPanel isOpen onClose={() => {}} onConversations={() => {}} onConnect={() => {}} />);
+    const row = (await screen.findByText(/API — vps-a · \/srv\/api/)).closest('li') as HTMLElement;
+    await waitFor(() => expect(within(row).getByText('conectado')).toBeTruthy());
+    expect(within(row).queryByRole('button', { name: 'Conectar' })).toBeNull();
   });
 
   it('removing a room with open agents is blocked', async () => {
