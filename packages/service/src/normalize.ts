@@ -41,7 +41,9 @@ export function normalizeSdkMessage(msg: SDKMessage): AgentEvent[] {
       const ev = m.event;
       if (m.parent_tool_use_id == null && ev?.type === 'content_block_delta' && ev.delta?.type === 'text_delta'
         && typeof ev.delta.text === 'string') {
-        return [{ type: 'assistant_delta', messageId: String(m.api_message_id), text: ev.delta.text }];
+        // Sem o id (ausente no sdk.d.ts), '' deixa o chat juntar o trecho à bolha em andamento.
+        const messageId = typeof m.api_message_id === 'string' ? m.api_message_id : '';
+        return [{ type: 'assistant_delta', messageId, text: ev.delta.text }];
       }
       return [];
     }

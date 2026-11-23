@@ -1,3 +1,4 @@
+import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk';
 import { describe, expect, it } from 'vitest';
 import { cleanUserText, normalizeSdkMessage, toolResultText } from '../src/normalize.js';
 import {
@@ -12,6 +13,13 @@ describe('normalizeSdkMessage', () => {
   it('maps text deltas with the api message id', () => {
     expect(normalizeSdkMessage(sdkTextDelta('msg_1', 'Olá'))).toEqual([
       { type: 'assistant_delta', messageId: 'msg_1', text: 'Olá' },
+    ]);
+  });
+
+  it('a text delta without api_message_id gets an empty message id', () => {
+    const { api_message_id: _, ...withoutId } = sdkTextDelta('msg_1', 'Olá') as unknown as Record<string, unknown>;
+    expect(normalizeSdkMessage(withoutId as unknown as SDKMessage)).toEqual([
+      { type: 'assistant_delta', messageId: '', text: 'Olá' },
     ]);
   });
 
