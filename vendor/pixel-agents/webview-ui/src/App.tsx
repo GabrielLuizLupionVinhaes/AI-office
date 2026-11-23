@@ -24,6 +24,8 @@ import type { ConversationSearchScope } from './conversations/ConversationList.j
 import { ConversationSearch } from './conversations/ConversationSearch.js';
 import { ConversationSidebar } from './conversations/ConversationSidebar.js';
 import { useConversationSidebar } from './conversations/useConversationSidebar.js';
+import { HostsBar } from './escritorio/HostsBar.js'; // escritorio-ia: barra de servidores
+import { RoomModal } from './escritorio/RoomModal.js'; // escritorio-ia: modal de sala
 import { useDirectoryEditor } from './hooks/useDirectoryEditor.js';
 import { useEditorActions } from './hooks/useEditorActions.js';
 import { useEditorKeyboard } from './hooks/useEditorKeyboard.js';
@@ -234,6 +236,8 @@ function App() {
     setAlwaysShowOverlay(alwaysShowLabels);
   }, [alwaysShowLabels]);
 
+  const [roomModalOpen, setRoomModalOpen] = useState(false); // escritorio-ia: RoomModal (só no app)
+  const openRoomModal = useCallback(() => setRoomModalOpen(true), []); // escritorio-ia
   const directoryEditor = useDirectoryEditor({
     directories,
     directoryRejection,
@@ -541,6 +545,7 @@ function App() {
       ref={containerRef}
       className={`relative h-full overflow-hidden ${isMobile ? 'w-full' : 'flex-1 min-w-0'}`}
     >
+      <HostsBar /> {/* escritorio-ia: chips dos servidores (só no app) */}
       <OfficeCanvas
         officeState={officeState}
         onClick={handleClick}
@@ -735,7 +740,7 @@ function App() {
           isCharactersOpen={isCharactersOpen}
           onOpenCharacters={openCharacters}
           directories={directories}
-          onAddDirectory={directoryEditor.add}
+          onAddDirectory={window.escritorio ? openRoomModal : directoryEditor.add} // escritorio-ia: no app, + Directory abre o RoomModal
           onEditDirectory={directoryEditor.edit}
           terminalAvailable={terminalAvailable}
           terminalUnavailableReason={terminalUnavailableReason}
@@ -810,7 +815,7 @@ function App() {
           terminalAvailable={terminalAvailable}
           terminalUnavailableReason={terminalUnavailableReason}
           directories={directories}
-          onAddDirectory={directoryEditor.add}
+          onAddDirectory={window.escritorio ? openRoomModal : directoryEditor.add} // escritorio-ia: no app, + Directory abre o RoomModal
           onEditDirectory={directoryEditor.edit}
           onCloseAgent={handleCloseAgent}
           onReorder={officeReadOnly ? undefined : saveCardOrder}
@@ -911,6 +916,7 @@ function App() {
       {/* Rendered at the composition root, not inside a launch surface: the
           drawer that opens it lives in BottomToolbar on desktop and
           MobileAgentBar on mobile, and both close as soon as it appears. */}
+      <RoomModal isOpen={roomModalOpen} onClose={() => setRoomModalOpen(false)} /> {/* escritorio-ia */}
       <DirectoryModal
         isOpen={directoryEditor.modal.open}
         editing={directoryEditor.modal.editing}
