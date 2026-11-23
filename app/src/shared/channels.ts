@@ -11,6 +11,13 @@ export const IPC = {
   roomsAdd: 'rooms:add',
   roomsRemove: 'rooms:remove',
   roomsListDirs: 'rooms:listDirs',
+  /** Novo agente na sala. */
+  roomsLaunch: 'rooms:launch',
+  /** Conversas antigas do servidor, na pasta da sala (de 30 em 30). */
+  roomsListSessions: 'rooms:listSessions',
+  roomsImportSession: 'rooms:importSession',
+  /** Agentes abertos por sala (a sala só sai sem eles). */
+  roomsAgentCounts: 'rooms:agentCounts',
   chatKeyOf: 'chat:keyOf',
   chatRequest: 'chat:request',
   /** O último resumo do agente visto pelo app (a gaveta de chat abre com ele). */

@@ -2,9 +2,11 @@
 // implementa exatamente esta interface; app/src/main/ipc.ts confere que os tipos batem com os do processo principal).
 // Fora do app (o webview num navegador comum), `window.escritorio` não existe e o escritório se comporta como o
 // original.
-import type { AgentSummary, ClientRequest, DirListing, EventEnvelope } from '@escritorio-ia/protocol';
+import type {
+  AgentSummary, ClientRequest, DirListing, EventEnvelope, SessionSummary,
+} from '@escritorio-ia/protocol';
 
-export type { AgentSummary, ClientRequest, DirListing, EventEnvelope };
+export type { AgentSummary, ClientRequest, DirListing, EventEnvelope, SessionSummary };
 
 /** Estados da conexão com um servidor (HostConnection do app). */
 export type HostState =
@@ -64,6 +66,14 @@ export interface EscritorioApi {
     add(input: { hostAlias: string; path: string; name: string }): Promise<Room>;
     remove(roomId: string): Promise<void>;
     listDirs(hostAlias: string, path: string): Promise<DirListing>;
+    /** Novo agente na sala; o app abre o chat dele. */
+    launch(roomId: string): Promise<void>;
+    /** Conversas antigas do servidor na pasta da sala, da mais recente; `limit` até 30. */
+    listSessions(roomId: string, offset: number, limit: number): Promise<{ sessions: SessionSummary[]; hasMore: boolean }>;
+    /** Cria um agente na sala com a conversa (`fork`: uma cópia; senão continua a original) e abre o chat dele. */
+    importSession(roomId: string, sessionId: string, fork: boolean): Promise<void>;
+    /** Agentes abertos por sala (a sala só pode ser removida sem eles). */
+    agentCounts(): Promise<Record<string, number>>;
   };
   chat: {
     keyOf(officeAgentId: number): Promise<AgentKey | null>;

@@ -4,7 +4,7 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
 
 import type {
-  AgentKey, AgentSummary, ClientRequest, DirListing, EscritorioApi, EventEnvelope, HostView, Room,
+  AgentKey, AgentSummary, ClientRequest, DirListing, EscritorioApi, EventEnvelope, HostView, Room, SessionSummary,
 } from '../../../vendor/pixel-agents/webview-ui/src/escritorio/api.js';
 import { IPC, type IpcResult } from '../shared/channels.js';
 
@@ -51,6 +51,11 @@ const api: EscritorioApi = {
     add: (input) => invoke<Room>(IPC.roomsAdd, input),
     remove: (roomId) => invoke<void>(IPC.roomsRemove, roomId),
     listDirs: (hostAlias, path) => invoke<DirListing>(IPC.roomsListDirs, hostAlias, path),
+    launch: (roomId) => invoke<void>(IPC.roomsLaunch, roomId),
+    listSessions: (roomId, offset, limit) =>
+      invoke<{ sessions: SessionSummary[]; hasMore: boolean }>(IPC.roomsListSessions, roomId, offset, limit),
+    importSession: (roomId, sessionId, fork) => invoke<void>(IPC.roomsImportSession, roomId, sessionId, fork),
+    agentCounts: () => invoke<Record<string, number>>(IPC.roomsAgentCounts),
   },
   chat: {
     keyOf: (officeAgentId) => invoke<AgentKey | null>(IPC.chatKeyOf, officeAgentId),

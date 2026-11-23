@@ -70,6 +70,8 @@ interface HostLink { client: ServiceClient | null; unsubscribe: Array<() => void
 interface Launch { room: Room; palette: number | undefined }
 
 const keyOfStrings = (hostAlias: string, agentId: string) => `${hostAlias}/${agentId}`;
+const MAX_IMPORT_NAME = 40;
+const IMPORT_FALLBACK_NAME = 'Conversa importada';
 const launchKey = (hostAlias: string, name: string) => `${hostAlias}\n${name}`;
 
 /**
@@ -169,12 +171,39 @@ export class RemoteBridge {
   async launch(directoryPath: string, palette: number | undefined): Promise<void> {
     const roomId = roomIdFromPath(directoryPath);
     if (!roomId) throw new Error('Os agentes só podem ser criados numa sala do escritório.');
+    const { room, client } = this.roomAndClient(roomId);
+    await this.createAgent(room, client, `${room.name} #${this.nextNumber(room)}`, palette);
+  }
+
+  /**
+   * Conversa antiga do servidor (`sessions.list`) num agente novo da sala: `agent.create` com `resume` (cópia ou
+   * continuação), nome igual ao título (até 40 caracteres), personagem novo; depois o app abre o chat dele.
+   */
+  async importSession(roomId: string, input: { sessionId: string; fork: boolean; title: string }): Promise<void> {
+    const { room, client } = this.roomAndClient(roomId);
+    const name = [...input.title.trim()].slice(0, MAX_IMPORT_NAME).join('').trim() || IMPORT_FALLBACK_NAME;
+    await this.createAgent(room, client, name, undefined, { sessionId: input.sessionId, fork: input.fork });
+  }
+
+  /** Quantos agentes abertos a sala tem (a sala só pode ser removida com zero). */
+  openAgentsIn(roomId: string): number {
+    let n = 0;
+    for (const t of this.agents.values()) if (t.roomId === roomId) n++;
+    return n;
+  }
+
+  private roomAndClient(roomId: string): { room: Room; client: ServiceClient } {
     const room = this.rooms.get(roomId);
     if (!room) throw new Error('Sala não encontrada.');
     const client = this.clientFor(room.hostAlias);
     if (!client) throw new Error(`O servidor ${room.hostAlias} está offline.`);
+    return { room, client };
+  }
 
-    const name = `${room.name} #${this.nextNumber(room)}`;
+  private async createAgent(
+    room: Room, client: ServiceClient, name: string, palette: number | undefined,
+    resume?: { sessionId: string; fork: boolean },
+  ): Promise<void> {
     const launch: Launch = { room, palette };
     const pending = launchKey(room.hostAlias, name);
     this.launching.set(pending, launch);
@@ -182,6 +211,7 @@ export class RemoteBridge {
     try {
       created = await client.request<AgentSummary>({
         type: 'agent.create', name, cwd: room.path, model: 'default', permissionMode: 'default',
+        ...(resume ? { resume } : {}),
       });
     } finally {
       this.launching.delete(pending);

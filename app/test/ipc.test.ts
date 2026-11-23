@@ -63,6 +63,9 @@ describe('ipc', () => {
   let agentEvents: Array<[AgentKey, EventEnvelope, string]>;
   let keys: Map<number, AgentKey>;
   let summaries: Map<string, AgentSummary>;
+  let launched: string[];
+  let imported: Array<[string, { sessionId: string; fork: boolean; title: string }]>;
+  let openAgents: Map<string, number>;
 
   function deps(): IpcDeps {
     return {
@@ -86,6 +89,9 @@ describe('ipc', () => {
       bridge: {
         keyOf: (id) => keys.get(id) ?? null,
         summaryOf: (key) => summaries.get(`${key.hostAlias}/${key.agentId}`) ?? null,
+        launch: async (directoryPath) => { launched.push(directoryPath); },
+        importSession: async (roomId, input) => { imported.push([roomId, input]); },
+        openAgentsIn: (roomId) => openAgents.get(roomId) ?? 0,
       },
       broadcast: (message) => { broadcasts.push(message); },
       directories: () => rooms.map((r) => ({ name: r.name, path: `room://${r.roomId}`, source: 'host' as const })),
@@ -115,6 +121,9 @@ describe('ipc', () => {
     agentEvents = [];
     keys = new Map();
     summaries = new Map();
+    launched = [];
+    imported = [];
+    openAgents = new Map();
   });
 
   it('ipc routes chat requests to the host client and rejects unknown hosts', async () => {
@@ -250,6 +259,67 @@ describe('ipc', () => {
     expect(await ipc.handle(IPC.roomsList, [])).toEqual({ ok: true, value: rooms });
     expect(await ipc.handle(IPC.roomsRemove, ['r1'])).toEqual({ ok: true, value: undefined });
     expect(broadcasts.at(-1)).toEqual({ type: 'directoriesLoaded', directories: [] });
+  });
+
+  it('rooms.launch creates an agent in the room, and unknown rooms are refused', async () => {
+    rooms.push({ roomId: 'r1', hostAlias: 'vps-a', path: '/srv/api', name: 'API' });
+    const ipc = createIpc(deps());
+    expect(await ipc.handle(IPC.roomsLaunch, ['r1'])).toEqual({ ok: true, value: undefined });
+    expect(launched).toEqual(['room://r1']);
+    expect((await ipc.handle(IPC.roomsLaunch, ['nope'])).ok).toBe(false);
+    expect((await ipc.handle(IPC.roomsLaunch, [7])).ok).toBe(false);
+    expect(launched).toHaveLength(1);
+  });
+
+  it('rooms.listSessions asks the room host client for the room folder only', async () => {
+    rooms.push({ roomId: 'r1', hostAlias: 'vps-a', path: '/srv/api', name: 'API' });
+    rooms.push({ roomId: 'r2', hostAlias: 'vps-c', path: '/srv/web', name: 'Web' });
+    const ipc = createIpc(deps());
+    const a = attach('vps-a');
+    a.result = { sessions: [], hasMore: false };
+    expect(await ipc.handle(IPC.roomsListSessions, ['r1', 30, 30])).toEqual({ ok: true, value: { sessions: [], hasMore: false } });
+    expect(a.requests).toEqual([{ type: 'sessions.list', dir: '/srv/api', offset: 30, limit: 30 }]);
+    // No client for the room's server.
+    expect(await ipc.handle(IPC.roomsListSessions, ['r2', 0, 30]))
+      .toEqual({ ok: false, error: { message: 'vps-c: servidor não conectado.' } });
+    // Bad input never reaches the client.
+    for (const args of [['nope', 0, 30], ['r1', -1, 30], ['r1', 0, 31], ['r1', 0, 0], ['r1', 1.5, 30], ['r1', '0', 30], [3, 0, 30], ['r1', 0]]) {
+      expect((await ipc.handle(IPC.roomsListSessions, args)).ok, JSON.stringify(args)).toBe(false);
+    }
+    expect(a.requests).toHaveLength(1);
+  });
+
+  it('rooms.importSession forwards the session with its listed title and validates the input', async () => {
+    rooms.push({ roomId: 'r1', hostAlias: 'vps-a', path: '/srv/api', name: 'API' });
+    const ipc = createIpc(deps());
+    const a = attach('vps-a');
+    a.result = { sessions: [{ sessionId: 's-1', title: 'Corrigir o login', lastModified: 1, fileSize: null, gitBranch: null }], hasMore: false };
+    await ipc.handle(IPC.roomsListSessions, ['r1', 0, 30]);
+
+    expect(await ipc.handle(IPC.roomsImportSession, ['r1', 's-1', true])).toEqual({ ok: true, value: undefined });
+    expect(imported).toEqual([['r1', { sessionId: 's-1', fork: true, title: 'Corrigir o login' }]]);
+    // A session never listed keeps no title (the bridge applies the fallback name).
+    await ipc.handle(IPC.roomsImportSession, ['r1', 's-9', false]);
+    expect(imported[1]).toEqual(['r1', { sessionId: 's-9', fork: false, title: '' }]);
+
+    for (const args of [['nope', 's-1', true], ['r1', '', true], ['r1', 's'.repeat(300), true], ['r1', 's-1', 'sim'], ['r1', 's-1'], ['r1', 5, true], ['r1', 'a\u0000b', true]]) {
+      expect((await ipc.handle(IPC.roomsImportSession, args)).ok, JSON.stringify(args)).toBe(false);
+    }
+    expect(imported).toHaveLength(2);
+  });
+
+  it('removing a room with open agents is blocked', async () => {
+    rooms.push({ roomId: 'r1', hostAlias: 'vps-a', path: '/srv/api', name: 'API' });
+    openAgents.set('r1', 2);
+    const ipc = createIpc(deps());
+    expect(await ipc.handle(IPC.roomsAgentCounts, [])).toEqual({ ok: true, value: { r1: 2 } });
+    expect(await ipc.handle(IPC.roomsRemove, ['r1']))
+      .toEqual({ ok: false, error: { message: 'A sala tem agentes abertos: feche-os antes de remover.' } });
+    expect(rooms).toHaveLength(1);
+    expect(broadcasts).toEqual([]);
+    openAgents.set('r1', 0);
+    expect((await ipc.handle(IPC.roomsRemove, ['r1'])).ok).toBe(true);
+    expect(rooms).toHaveLength(0);
   });
 
   it('rooms.listDirs asks the host client and needs a connected server', async () => {

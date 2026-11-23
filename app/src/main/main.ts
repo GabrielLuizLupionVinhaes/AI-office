@@ -204,7 +204,7 @@ const PROBE = `(async () => {
   if (!api) return { problems: ['window.escritorio ausente'] };
   const shape = {
     hosts: ['list', 'connect', 'disconnect', 'onChange'],
-    rooms: ['list', 'add', 'remove', 'listDirs'],
+    rooms: ['list', 'add', 'remove', 'listDirs', 'launch', 'listSessions', 'importSession', 'agentCounts'],
     chat: ['keyOf', 'summaryOf', 'request', 'subscribe', 'onAgentSummary', 'onResync', 'setFocused'],
     away: ['get', 'dismiss', 'onChange'],
   };

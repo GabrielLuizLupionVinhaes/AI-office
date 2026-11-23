@@ -1,13 +1,13 @@
 import type { ServiceClient } from '@escritorio-ia/connection';
 import {
-  parseClientMessage, type AgentSummary, type ClientRequest, type DirListing, type EventEnvelope,
+  parseClientMessage, type AgentSummary, type ClientRequest, type DirListing, type EventEnvelope, type SessionSummary,
 } from '@escritorio-ia/protocol';
 import type { Directory } from '../../../vendor/pixel-agents/core/src/messages.js';
 import type * as Api from '../../../vendor/pixel-agents/webview-ui/src/escritorio/api.js';
 import { IPC, type IpcResult } from '../shared/channels.js';
 import type { HostView } from './hosts.js';
 import type { AgentKey } from './remoteBridge.js';
-import type { Room } from './rooms.js';
+import { roomPath, type Room } from './rooms.js';
 
 /** O que o IPC usa do HostManager. */
 export interface HostsPort {
@@ -27,6 +27,12 @@ export interface IpcDeps {
     summaryOf(key: AgentKey): AgentSummary | null;
     /** O chat do agente foi aberto ou deixado: o usuário viu até o último evento (resumo de ausência). */
     markSeen?(key: AgentKey): void;
+    /** Novo agente na sala (`room://<id>`); o app abre o chat dele. */
+    launch(directoryPath: string, palette: number | undefined): Promise<void>;
+    /** Conversa antiga do servidor num agente novo da sala; o app abre o chat dele. */
+    importSession(roomId: string, input: { sessionId: string; fork: boolean; title: string }): Promise<void>;
+    /** Agentes abertos na sala. */
+    openAgentsIn(roomId: string): number;
   };
   /** `office.store.broadcast`: uma mensagem para todas as páginas do escritório. */
   broadcast(message: Record<string, unknown>): void;
@@ -60,6 +66,9 @@ class InputError extends Error {}
 
 const MAX_ALIAS = 255;
 const MAX_ID = 255;
+const MAX_SESSION_ID = 200;
+const MAX_SESSION_PAGE = 30;
+const MAX_TITLES = 2000;
 const MAX_PATH = 4096;
 const MAX_NAME = 200;
 const MAX_PASSWORD = 4096;
@@ -172,8 +181,50 @@ export function createIpc(deps: IpcDeps): Ipc {
   }
 
   function removeRoom(roomId: unknown): void {
-    deps.rooms.remove(text(roomId, 'Sala', MAX_ID));
+    const id = text(roomId, 'Sala', MAX_ID);
+    if (deps.bridge.openAgentsIn(id) > 0) throw new Error('A sala tem agentes abertos: feche-os antes de remover.');
+    deps.rooms.remove(id);
     announceRooms();
+  }
+
+  /** A sala tem de existir: nada do que a página pede vale para outra coisa que não uma sala do app. */
+  function roomArg(roomId: unknown): Room {
+    const id = text(roomId, 'Sala', MAX_ID);
+    const room = deps.rooms.list().find((r) => r.roomId === id);
+    if (!room) throw new Error('Sala não encontrada.');
+    return room;
+  }
+
+  function agentCounts(): Record<string, number> {
+    const out: Record<string, number> = {};
+    for (const room of deps.rooms.list()) out[room.roomId] = deps.bridge.openAgentsIn(room.roomId);
+    return out;
+  }
+
+  /** Os títulos listados por sala: o agente importado leva o título da conversa sem a página o repetir. */
+  const titles = new Map<string, string>();
+  const titleKey = (roomId: string, sessionId: string) => JSON.stringify([roomId, sessionId]);
+
+  async function listSessions(roomId: unknown, offset: unknown, limit: unknown) {
+    const room = roomArg(roomId);
+    const off = positiveInt(offset, 'Posição');
+    const lim = positiveInt(limit, 'Quantidade');
+    if (lim < 1 || lim > MAX_SESSION_PAGE) throw new InputError('Quantidade inválida.');
+    const page = await requireClient(room.hostAlias).request<{ sessions: SessionSummary[]; hasMore: boolean }>({
+      type: 'sessions.list', dir: room.path, offset: off, limit: lim,
+    });
+    for (const s of page.sessions) {
+      if (titles.size >= MAX_TITLES) titles.delete(titles.keys().next().value as string);
+      titles.set(titleKey(room.roomId, s.sessionId), s.title);
+    }
+    return page;
+  }
+
+  async function importSession(roomId: unknown, sessionId: unknown, fork: unknown): Promise<void> {
+    const room = roomArg(roomId);
+    const sid = text(sessionId, 'Conversa', MAX_SESSION_ID);
+    if (typeof fork !== 'boolean') throw new InputError('Conversa inválida.');
+    await deps.bridge.importSession(room.roomId, { sessionId: sid, fork, title: titles.get(titleKey(room.roomId, sid)) ?? '' });
   }
 
   function listDirs(alias: unknown, dir: unknown): Promise<DirListing> {
@@ -203,6 +254,10 @@ export function createIpc(deps: IpcDeps): Ipc {
     [IPC.roomsAdd, ([input]) => addRoom(input)],
     [IPC.roomsRemove, ([roomId]) => removeRoom(roomId)],
     [IPC.roomsListDirs, ([alias, dir]) => listDirs(alias, dir)],
+    [IPC.roomsLaunch, ([roomId]) => deps.bridge.launch(roomPath(roomArg(roomId).roomId), undefined)],
+    [IPC.roomsListSessions, ([roomId, offset, limit]) => listSessions(roomId, offset, limit)],
+    [IPC.roomsImportSession, ([roomId, sessionId, fork]) => importSession(roomId, sessionId, fork)],
+    [IPC.roomsAgentCounts, () => agentCounts()],
     [IPC.chatKeyOf, ([id]) => deps.bridge.keyOf(positiveInt(id, 'Agente'))],
     [IPC.chatSummaryOf, ([key]) => deps.bridge.summaryOf(agentKeyArg(key))],
     [IPC.chatRequest, ([key, request]) => chatRequest(key, request)],

@@ -3,7 +3,8 @@
 import { useCallback, useEffect, useState } from 'react';
 
 import { Button } from '../components/ui/Button.js';
-import type { HostView } from './api.js';
+import type { HostView, Room } from './api.js';
+import { ConversationsModal } from './ConversationsModal.js';
 import {
   chipTitle,
   confirmTarget,
@@ -13,6 +14,7 @@ import {
   visibleHosts,
 } from './hostsLogic.js';
 import { PasswordDialog } from './PasswordDialog.js';
+import { RoomsPanel } from './RoomsPanel.js';
 import { useHosts } from './useHosts.js';
 
 const STATE_COLOR: Record<string, string> = {
@@ -102,6 +104,8 @@ export function HostsBar() {
   const hosts = useHosts();
   const [passwordFor, setPasswordFor] = useState<string | null>(null);
   const [confirmFor, setConfirmFor] = useState<string | null>(null);
+  const [roomsOpen, setRoomsOpen] = useState(false);
+  const [conversationsRoom, setConversationsRoom] = useState<Room | null>(null);
 
   const onChip = useCallback(
     (h: HostView) => {
@@ -128,7 +132,10 @@ export function HostsBar() {
   if (!api) return null;
   return (
     <>
-      <div className="absolute top-8 left-8 z-20">
+      <div className="absolute top-8 left-8 z-20 flex items-center gap-4">
+        <Button size="sm" onClick={() => setRoomsOpen(true)}>
+          Salas
+        </Button>
         <HostChips
           hosts={hosts}
           onChip={onChip}
@@ -140,6 +147,15 @@ export function HostsBar() {
           onCancelDisconnect={() => setConfirmFor(null)}
         />
       </div>
+      <RoomsPanel
+        isOpen={roomsOpen}
+        onClose={() => setRoomsOpen(false)}
+        onConversations={(room) => {
+          setRoomsOpen(false);
+          setConversationsRoom(room);
+        }}
+      />
+      <ConversationsModal room={conversationsRoom} onClose={() => setConversationsRoom(null)} />
       <PasswordDialog
         alias={passwordFor}
         message={passwordHost?.status.message ?? null}
