@@ -194,12 +194,12 @@ describe('HostManager', () => {
     connections.get('vps-a')!.setState('needs_password', 'Digite a senha do servidor.');
     expect(JSON.parse(fs.readFileSync(paths.hostsFile, 'utf-8'))).toEqual({ 'vps-a': { needsPassword: true } });
 
-    // A new app run: vps-a is skipped (idle, the UI asks on click); vps-b is key based.
+    // A new app run: vps-a is skipped (the UI asks for the password on click); vps-b is key based.
     connections.clear();
     const second = make();
     await second.autoConnect();
     expect([...connections.keys()]).toEqual(['vps-b']);
-    expect(second.list()[0]!.status.state).toBe('idle');
+    expect(second.list()[0]!.status.state).toBe('needs_password');
 
     // With a remembered password it is connected again.
     connections.clear();
@@ -215,9 +215,76 @@ describe('HostManager', () => {
     fs.rmSync(paths.passwordsFile);
     connections.clear();
     const fourth = make();
-    await fourth.connect('vps-a');
+    await fourth.connect('vps-a'); // no password known: a key-only attempt would fail, so nothing runs
+    expect(connections.size).toBe(0);
+    // The fake keeps no password (HostConnection would): to the manager, this login was key based.
+    await fourth.connect('vps-a', { value: 'pw', remember: false });
     connections.get('vps-a')!.setState('connected');
     expect(JSON.parse(fs.readFileSync(paths.hostsFile, 'utf-8'))).toEqual({});
+  });
+
+  it('a host known to need a password asks for it instead of trying the key first', async () => {
+    fs.mkdirSync(path.dirname(paths.hostsFile), { recursive: true });
+    fs.writeFileSync(paths.hostsFile, JSON.stringify({ 'vps-a': { needsPassword: true } }));
+    const manager = make();
+    const seen: string[] = [];
+    manager.onChange((hosts) => seen.push(hosts[0]!.status.state));
+    expect(manager.list()[0]!.status).toEqual({
+      state: 'needs_password', message: 'Digite a senha do servidor.', deferredUpdate: false, serviceVersion: null,
+    });
+    expect(manager.list().slice(1).map((h) => h.status.state)).toEqual(['idle', 'idle']);
+
+    // The chip asks for the password; a connect without one starts nothing (no PasswordAuthentication=no try).
+    await manager.connect('vps-a');
+    expect(connections.size).toBe(0);
+    expect(seen.at(-1)).toBe('needs_password');
+
+    // With the password the login runs; after a disconnect (idle, no password known) it asks again.
+    await manager.connect('vps-a', { value: 'segredo', remember: false });
+    const conn = connections.get('vps-a')!;
+    expect(conn.connectCalls).toEqual([{ value: 'segredo', remember: false }]);
+    conn.setState('connecting');
+    expect(manager.list()[0]!.status.state).toBe('connecting');
+    conn.setState('idle');
+    expect(manager.list()[0]!.status.state).toBe('needs_password');
+    await manager.connect('vps-a');
+    expect(conn.connectCalls).toHaveLength(1);
+
+    // A remembered password is used as before: idle, and connect() without one goes through.
+    fs.writeFileSync(paths.passwordsFile, JSON.stringify({ 'vps-a': Buffer.from('pw').toString('base64') }));
+    expect(manager.list()[0]!.status.state).toBe('idle');
+    await manager.connect('vps-a');
+    expect(conn.connectCalls).toEqual([{ value: 'segredo', remember: false }, undefined]);
+  });
+
+  it('a client attached but dropped before connected still goes offline, once', async () => {
+    const manager = make();
+    await manager.connect('vps-a');
+    const conn = connections.get('vps-a')!;
+    conn.setState('connecting');
+    conn.setState('tunneling');
+    conn.newClient(); // the bridge may already show the welcome's agents working
+    conn.setState('reconnecting', 'a conexão caiu durante o hello');
+    conn.setState('connecting');
+    conn.setState('reconnecting');
+    expect(offline).toEqual(['vps-a']);
+
+    // A failure before any client was attached shows nothing new to stop.
+    conn.setState('connecting');
+    conn.setState('error');
+    expect(offline).toEqual(['vps-a']);
+
+    // Attached, then connected, then dropped: one episode, one call.
+    conn.newClient();
+    conn.setState('connected');
+    conn.setState('reconnecting');
+    expect(offline).toEqual(['vps-a', 'vps-a']);
+
+    // Attached and the attempt ended (cancelled by a disconnect) without reaching connected.
+    conn.newClient();
+    conn.setState('idle');
+    expect(offline).toEqual(['vps-a', 'vps-a', 'vps-a']);
+    expect(manager.clientFor('vps-b')).toBeNull();
   });
 
   it('a password login keeps the needs-password mark', async () => {

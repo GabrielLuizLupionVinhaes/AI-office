@@ -67,6 +67,8 @@ export interface EscritorioApi {
   };
   chat: {
     keyOf(officeAgentId: number): Promise<AgentKey | null>;
+    /** O último resumo do agente que o app viu (welcome/agent_updated); null se o app ainda não o viu. */
+    summaryOf(key: AgentKey): Promise<AgentSummary | null>;
     /** Repassa ao ServiceClient do servidor (só pedidos deste agente, e `host.info`). */
     request<T = unknown>(key: AgentKey, request: ClientRequest): Promise<T>;
     subscribe(key: AgentKey, fn: (e: EventEnvelope) => void): () => void;

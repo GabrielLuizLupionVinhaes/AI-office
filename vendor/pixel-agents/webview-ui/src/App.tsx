@@ -26,6 +26,7 @@ import { ConversationSidebar } from './conversations/ConversationSidebar.js';
 import { useConversationSidebar } from './conversations/useConversationSidebar.js';
 import { ChatDrawer } from './escritorio/ChatDrawer.js'; // escritorio-ia: gaveta de chat
 import { HostsBar } from './escritorio/HostsBar.js'; // escritorio-ia: barra de servidores
+import { RemoteErrorBanner } from './escritorio/RemoteErrorBanner.js'; // escritorio-ia: aviso de falha ao criar/fechar agente
 import { RoomModal } from './escritorio/RoomModal.js'; // escritorio-ia: modal de sala
 import { useChatDrawer } from './escritorio/useChatDrawer.js'; // escritorio-ia: estado da gaveta de chat
 import { useDirectoryEditor } from './hooks/useDirectoryEditor.js';
@@ -554,6 +555,7 @@ function App() {
       className={`relative h-full overflow-hidden ${isMobile ? 'w-full' : 'flex-1 min-w-0'}`}
     >
       <HostsBar /> {/* escritorio-ia: chips dos servidores (só no app) */}
+      <RemoteErrorBanner /> {/* escritorio-ia: falha ao criar/fechar um agente remoto (só no app) */}
       <OfficeCanvas
         officeState={officeState}
         onClick={handleClick}

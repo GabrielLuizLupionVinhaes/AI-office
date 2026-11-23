@@ -1,6 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { describe, expect, it } from 'vitest';
-import { contiguity, createReconnectCounter, parseArgs, STOP_SCRIPT } from '../src/cli.js';
+import { assertAsciiPath, defaultAskpassDir } from '../src/askpass.js';
+import { cliAskpassDir, contiguity, createReconnectCounter, parseArgs, STOP_SCRIPT } from '../src/cli.js';
 
 const hasBash = spawnSync('bash', ['-c', 'exit 0'], { timeout: 30_000 }).status === 0;
 
@@ -39,6 +40,16 @@ describe('cli', () => {
     const early = createReconnectCounter();
     feed(early, ['connecting', 'reconnecting', 'connecting', 'connected']);
     expect(early.count).toBe(0);
+  });
+
+  it('installs its askpass in its own folder, never in the app one', () => {
+    // O app grava em <local>\escritorio-ia\askpass um .cmd com ELECTRON_RUN_AS_NODE=1; a CLI, um sem. Na mesma
+    // pasta, a CLI rodando com o app aberto faria o próximo login com senha do app abrir o Electron como app.
+    const local = 'C:\\Users\\User\\AppData\\Local';
+    expect(cliAskpassDir(local)).toBe('C:\\Users\\User\\AppData\\Local\\escritorio-ia\\cli\\askpass');
+    expect(cliAskpassDir(`${local}\\`)).toBe(cliAskpassDir(local));
+    expect(cliAskpassDir(local)).not.toBe(defaultAskpassDir(local));
+    expect(() => assertAsciiPath(cliAskpassDir(local))).not.toThrow();
   });
 
   it('counts gaps and duplicates in a seq list', () => {

@@ -30,12 +30,14 @@ class FakeRemote implements RemoteLauncher {
   launches: Array<[string, number | undefined]> = [];
   closes: number[] = [];
   failWith: string | null = null;
+  closeFailWith: string | null = null;
   async launch(directoryPath: string, palette: number | undefined): Promise<void> {
     this.launches.push([directoryPath, palette]);
     if (this.failWith) throw new Error(this.failWith);
   }
   async close(officeAgentId: number): Promise<void> {
     this.closes.push(officeAgentId);
+    if (this.closeFailWith) throw new Error(this.closeFailWith);
   }
   listDirectories(): Directory[] {
     return ROOMS;
@@ -179,11 +181,42 @@ describe('escritorio-ia: remote agents seam', () => {
     const rejected = await client.waitFor('directoryRejected');
 
     expect(remote.launches).toEqual([['room://r1', undefined]]);
+    // `launch` tells it apart from a Directory save refused by the editor (the office shows a banner).
     expect(rejected).toEqual({
       type: 'directoryRejected',
       path: 'room://r1',
       reason: 'Servidor offline',
+      launch: true,
     });
+  });
+
+  it('a failed close is reported to the office that asked, and the agent stays', async () => {
+    const remote = new FakeRemote();
+    remote.closeFailWith = 'O servidor vps-a está offline.';
+    const { store, client } = await boot({ remote });
+    const id = store.nextAgentId.current++;
+    store.set(
+      id,
+      createAgentState({
+        id,
+        sessionId: 'remote-1',
+        projectDir: '/home/dev/backend',
+        jsonlFile: '',
+        isExternal: false,
+        directoryName: 'Backend',
+        providerId: 'remote',
+        hooksOnly: true,
+      }),
+    );
+    await client.waitFor('agentCreated');
+
+    client.send({ type: 'closeAgent', id });
+    const rejected = await client.waitFor('agentCloseRejected');
+
+    expect(remote.closes).toEqual([id]);
+    expect(rejected).toEqual({ type: 'agentCloseRejected', id, reason: 'O servidor vps-a está offline.' });
+    expect(store.has(id)).toBe(true);
+    expect(client.of('agentClosed')).toEqual([]);
   });
 
   it('closeAgent calls remote.close and keeps the agent until the bridge removes it', async () => {

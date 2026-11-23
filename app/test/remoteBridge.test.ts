@@ -521,6 +521,38 @@ describe('RemoteBridge', () => {
     expect(t.since(repeated)).toEqual([]);
   });
 
+  it('keeps the last summary of each agent for the chat header', async () => {
+    const t = setup();
+    const room = t.rooms.add({ hostAlias: 'vps-a', path: '/home/app-x', name: 'App X' });
+    const key = { hostAlias: 'vps-a', agentId: 'a1' };
+    expect(t.bridge.summaryOf(key)).toBeNull();
+
+    const a = t.connect('vps-a');
+    a.welcome([summary('a1', { state: 'working' }), summary('a2')]);
+    t.connect('vps-b').welcome([summary('a1', { cwd: '/srv/b', state: 'sleeping' })]);
+    expect(t.bridge.summaryOf(key)).toEqual(summary('a1', { state: 'working' }));
+    expect(t.bridge.summaryOf({ hostAlias: 'vps-b', agentId: 'a1' })).toMatchObject({ cwd: '/srv/b', state: 'sleeping' });
+
+    // agent_updated replaces it (an idle agent sends nothing else, so this is what the chat opens with).
+    a.agent(summary('a1', { state: 'idle', lastSeq: 9 }));
+    expect(t.bridge.summaryOf(key)).toMatchObject({ state: 'idle', lastSeq: 9 });
+    // Offline keeps the last one known.
+    t.bridge.hostOffline('vps-a');
+    expect(t.bridge.summaryOf(key)).toMatchObject({ state: 'idle', lastSeq: 9 });
+
+    // A launched agent has its summary from the agent.create response.
+    a.respond = (req) => (req.type === 'agent.create' ? summary('a9', { name: req.name, cwd: req.cwd }) : {});
+    await t.bridge.launch(`room://${room.roomId}`, undefined);
+    expect(t.bridge.summaryOf({ hostAlias: 'vps-a', agentId: 'a9' })).toMatchObject({ name: 'App X #1', cwd: '/home/app-x' });
+
+    // Closed, or gone from the next welcome: no summary.
+    a.agent(summary('a2', { state: 'closed' }));
+    expect(t.bridge.summaryOf({ hostAlias: 'vps-a', agentId: 'a2' })).toBeNull();
+    t.connect('vps-a').welcome([summary('a9', { name: 'App X #1', cwd: '/home/app-x' })]);
+    expect(t.bridge.summaryOf(key)).toBeNull();
+    expect(t.bridge.summaryOf({ hostAlias: 'vps-a', agentId: 'a9' })).not.toBeNull();
+  });
+
   it('launch creates the remote agent with the room cwd and default model and mode', async () => {
     const t = setup();
     const room = t.rooms.add({ hostAlias: 'vps-a', path: '/home/app-x', name: 'App X' });

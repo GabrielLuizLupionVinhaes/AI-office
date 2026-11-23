@@ -4,7 +4,8 @@
   "type": "module",
   "workspaces": ["packages/*", "app", "vendor/pixel-agents/server", "vendor/pixel-agents/webview-ui"],
   "scripts": {
-    "test": "vitest run",
+    "test": "vitest run && npm run test:escritorio",
+    "test:escritorio": "npm test -w pixel-agents -- __tests__/noLocalClaude.test.ts __tests__/remoteSeam.test.ts",
     "typecheck": "tsc -p packages/protocol && tsc -p packages/service && tsc -p packages/connection && tsc -p app"
   },
   "devDependencies": {

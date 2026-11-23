@@ -4,7 +4,7 @@ import { existsSync, mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import type { AgentSummary, EventEnvelope, HostInfo } from '@escritorio-ia/protocol';
-import { defaultAskpassDir, installAskpass } from './askpass.js';
+import { installAskpass } from './askpass.js';
 import { buildServiceBundle, type ServiceBundle } from './bundle.js';
 import { HostConnection, type HostState, type HostStatus } from './hostConnection.js';
 import { InstallError } from './installer.js';
@@ -45,6 +45,15 @@ export function parseArgs(argv: string[]): ParsedArgs {
     return { ok: true, host, command, cwd };
   }
   return { ok: false, error: `Comando desconhecido: ${command}` };
+}
+
+/**
+ * Pura: a pasta do auxiliar de senha da CLI, `<localAppData>\escritorio-ia\cli\askpass`. Nunca a do app
+ * (`<localAppData>\escritorio-ia\askpass`): o .cmd do app liga ELECTRON_RUN_AS_NODE e o da CLI não, e reescrever o
+ * do app com ele aberto faria o próximo login com senha abrir o Electron como app (senha vazia, login recusado).
+ */
+export function cliAskpassDir(localAppData: string): string {
+  return `${localAppData.replace(/[\\/]+$/, '')}\\escritorio-ia\\cli\\askpass`;
 }
 
 /** Pura: sobre a sequência de seq na ordem de chegada, conta buracos e repetidos. */
@@ -387,7 +396,7 @@ export async function main(argv: string[]): Promise<number> {
     }
     return 1;
   }
-  const askpassCmd = installAskpass({ dir: defaultAskpassDir(localAppData), runAsNode: false });
+  const askpassCmd = installAskpass({ dir: cliAskpassDir(localAppData), runAsNode: false });
   const exec = createSshExec({
     sshExe: SSH_EXE, knownHostsFile: join(dataDir, 'known_hosts'), askpassCmd, askpassNodeExe: process.execPath,
   });

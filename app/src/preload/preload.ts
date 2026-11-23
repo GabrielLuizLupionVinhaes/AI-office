@@ -54,6 +54,7 @@ const api: EscritorioApi = {
   },
   chat: {
     keyOf: (officeAgentId) => invoke<AgentKey | null>(IPC.chatKeyOf, officeAgentId),
+    summaryOf: (key) => invoke<AgentSummary | null>(IPC.chatSummaryOf, key),
     request: <T = unknown>(key: AgentKey, request: ClientRequest) => invoke<T>(IPC.chatRequest, key, request),
     subscribe: (key, fn) => {
       const id = ++nextSubscription;

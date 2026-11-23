@@ -19,16 +19,16 @@ export function statusText(state: HostState): string {
   return TEXTS[state];
 }
 
-export type ChipAction = 'password' | 'connect' | 'disconnect' | 'none';
+export type ChipAction = 'password' | 'connect' | 'confirmDisconnect' | 'none';
 
-/** O que clicar no chip faz, por estado. */
+/** O que clicar no chip faz, por estado. Conectado, pergunta antes: o chip também é só um rótulo de estado. */
 export function chipAction(state: HostState): ChipAction {
   switch (state) {
     case 'needs_password':
     case 'auth_required':
       return 'password';
     case 'connected':
-      return 'disconnect';
+      return 'confirmDisconnect';
     case 'error':
     case 'unsupported':
     case 'idle':
@@ -36,6 +36,31 @@ export function chipAction(state: HostState): ChipAction {
     default:
       return 'none'; // host_key_changed (só a mensagem) e estados em andamento
   }
+}
+
+export interface ChipHandlers {
+  connect(alias: string): void;
+  askPassword(alias: string): void;
+  /** Abre o balão `Desconectar de <alias>?`; só o botão `Desconectar` dele desconecta. */
+  askDisconnect(alias: string): void;
+}
+
+/** O clique no chip. Nunca desconecta direto. */
+export function onChipClick(host: HostView, handlers: ChipHandlers): void {
+  const action = chipAction(host.status.state);
+  if (action === 'password') handlers.askPassword(host.alias);
+  else if (action === 'connect') handlers.connect(host.alias);
+  else if (action === 'confirmDisconnect') handlers.askDisconnect(host.alias);
+}
+
+export function disconnectQuestion(alias: string): string {
+  return `Desconectar de ${alias}?`;
+}
+
+/** O servidor do balão de desconectar, enquanto ele continua conectado; senão nenhum (a pergunta perdeu o sentido). */
+export function confirmTarget(hosts: HostView[], confirmFor: string | null): string | null {
+  if (confirmFor === null) return null;
+  return hosts.some((h) => h.alias === confirmFor && h.status.state === 'connected') ? confirmFor : null;
 }
 
 /** Dica do chip: a mensagem do estado e, se houver, o aviso de atualização pendente. */

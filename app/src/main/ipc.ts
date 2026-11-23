@@ -22,7 +22,7 @@ export interface HostsPort {
 export interface IpcDeps {
   hosts: HostsPort;
   rooms: { list(): Room[]; add(input: { hostAlias: string; path: string; name: string }): Room; remove(roomId: string): void };
-  bridge: { keyOf(officeAgentId: number): AgentKey | null };
+  bridge: { keyOf(officeAgentId: number): AgentKey | null; summaryOf(key: AgentKey): AgentSummary | null };
   /** `office.store.broadcast`: uma mensagem para todas as páginas do escritório. */
   broadcast(message: Record<string, unknown>): void;
   /** Os Directories do escritório (as salas), para o `directoriesLoaded`. */
@@ -196,6 +196,7 @@ export function createIpc(deps: IpcDeps): Ipc {
     [IPC.roomsRemove, ([roomId]) => removeRoom(roomId)],
     [IPC.roomsListDirs, ([alias, dir]) => listDirs(alias, dir)],
     [IPC.chatKeyOf, ([id]) => deps.bridge.keyOf(positiveInt(id, 'Agente'))],
+    [IPC.chatSummaryOf, ([key]) => deps.bridge.summaryOf(agentKeyArg(key))],
     [IPC.chatRequest, ([key, request]) => chatRequest(key, request)],
   ]);
 

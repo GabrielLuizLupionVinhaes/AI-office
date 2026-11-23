@@ -1,11 +1,17 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import type { DirListing, EscritorioApi } from '../../src/escritorio/api.js';
+import type { DirListing, EscritorioApi, HostView } from '../../src/escritorio/api.js';
 import {
   browserEntries,
+  connectRoomHost,
+  createRoomModalController,
   defaultRoomName,
   loadStartListing,
+  openRoomForm,
+  ROOM_HOST_PLACEHOLDER,
+  roomHostStep,
   saveRoom,
+  selectRoomHost,
   startCandidates,
 } from '../../src/escritorio/roomLogic.js';
 
@@ -86,5 +92,91 @@ describe('saveRoom', () => {
     const r = await saveRoom(api, { hostAlias: 'v', path: '', name: '' });
     expect(r.ok).toBe(false);
     expect(add).not.toHaveBeenCalled();
+  });
+});
+
+describe('nova sala: nunca conecta sozinha (servidores compartilhados)', () => {
+  const view = (alias: string, state: HostView['status']['state']): HostView => ({
+    alias,
+    hostName: null,
+    user: null,
+    inUse: false,
+    rememberedPassword: false,
+    status: { state, message: null, deferredUpdate: false, serviceVersion: null },
+  });
+  const hosts = [
+    view('alfa', 'idle'),
+    view('beta', 'error'),
+    view('gama', 'needs_password'),
+    view('delta', 'connected'),
+    view('eps', 'connecting'),
+    view('zeta', 'host_key_changed'),
+  ];
+  const fakeApi = () => {
+    const connect = vi.fn(async () => {});
+    return { api: { hosts: { connect } } as unknown as EscritorioApi, connect };
+  };
+
+  it('abre sem servidor escolhido ("Escolha um servidor")', () => {
+    const form = openRoomForm();
+    expect(form.alias).toBe('');
+    expect(roomHostStep(hosts.find((h) => h.alias === form.alias))).toBe('choose');
+    expect(ROOM_HOST_PLACEHOLDER).toBe('Escolha um servidor');
+  });
+
+  it('cada estado do servidor escolhido mostra um controle explícito', () => {
+    expect(hosts.map((h) => roomHostStep(h))).toEqual([
+      'connect',
+      'connect',
+      'password',
+      'browse',
+      'wait',
+      'none',
+    ]);
+    expect(roomHostStep(view('x', 'auth_required'))).toBe('password');
+    expect(roomHostStep(view('x', 'unsupported'))).toBe('connect');
+  });
+
+  it('abrir e trocar de servidor várias vezes chama hosts.connect zero vezes', async () => {
+    const { api, connect } = fakeApi();
+    const modal = createRoomModalController(api);
+    let form = modal.open();
+    expect(form.alias).toBe('');
+    form = { ...form, path: '/srv/x', name: 'x', error: 'antigo' };
+    // Como as setas num <select>: uma troca por servidor no caminho, de todo estado.
+    for (const alias of ['alfa', 'beta', 'gama', 'delta', 'alfa', 'eps', 'zeta', 'alfa']) {
+      form = modal.select(form, alias);
+    }
+    form = modal.open(); // reabrir também não conecta
+    form = modal.select(form, 'alfa');
+    await new Promise((r) => setTimeout(r, 0));
+    expect(connect).toHaveBeenCalledTimes(0);
+    expect(form).toEqual({ ...openRoomForm(), alias: 'alfa' });
+    expect(selectRoomHost({ ...openRoomForm(), path: '/a', name: 'a', error: 'e' }, 'beta')).toEqual({
+      ...openRoomForm(),
+      alias: 'beta',
+      name: 'a', // pasta e erro limpos; o nome digitado fica
+    });
+  });
+
+  it('o botão Conectar chama hosts.connect uma vez, sem senha', async () => {
+    const { api, connect } = fakeApi();
+    const modal = createRoomModalController(api);
+    modal.select(modal.open(), 'alfa');
+    await modal.connect(hosts[0]);
+    expect(connect).toHaveBeenCalledTimes(1);
+    expect(connect).toHaveBeenCalledWith('alfa');
+    // Fora de "Conectar" (sem servidor, precisa de senha, conectado, em andamento) o clique não conecta.
+    for (const h of [undefined, hosts[2], hosts[3], hosts[4], hosts[5]]) await connectRoomHost(api, h);
+    expect(connect).toHaveBeenCalledTimes(1);
+  });
+
+  it('uma falha do connect não escapa do clique', async () => {
+    const connect = vi.fn(async () => {
+      throw new Error('O app está encerrando: não é possível conectar.');
+    });
+    const api = { hosts: { connect } } as unknown as EscritorioApi;
+    await expect(connectRoomHost(api, hosts[1])).resolves.toBeUndefined();
+    expect(connect).toHaveBeenCalledTimes(1);
   });
 });

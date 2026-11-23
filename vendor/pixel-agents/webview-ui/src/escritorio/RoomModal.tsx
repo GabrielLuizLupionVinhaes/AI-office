@@ -1,14 +1,23 @@
 // escritorio-ia: arquivo novo. Modal "nova sala": servidor, pasta (navegador remoto) e nome.
-// Se o servidor escolhido não está conectado, conecta antes (pedindo a senha se preciso); o navegador
-// de pastas só aparece quando `hosts.onChange` (via useHosts) o mostra `connected`.
-import { useEffect, useState } from 'react';
+// Abre sem servidor escolhido e nunca conecta sozinho: os servidores são compartilhados, e conectar instala e
+// inicia o serviço lá. Para o servidor escolhido há o botão `Conectar` (ou `Informar a senha`); o navegador de
+// pastas só aparece quando `hosts.onChange` (via useHosts) o mostra `connected`.
+import { useEffect, useMemo, useState } from 'react';
 
 import { Button } from '../components/ui/Button.js';
 import { Modal } from '../components/ui/Modal.js';
 import { FolderBrowser } from './FolderBrowser.js';
-import { chipAction } from './hostsLogic.js';
 import { PasswordDialog } from './PasswordDialog.js';
-import { defaultRoomName, saveRoom } from './roomLogic.js';
+import {
+  createRoomModalController,
+  defaultRoomName,
+  openRoomForm,
+  ROOM_HOST_PLACEHOLDER,
+  type RoomForm,
+  type RoomHostStep,
+  roomHostStep,
+  saveRoom,
+} from './roomLogic.js';
 import { useHosts } from './useHosts.js';
 
 interface RoomModalProps {
@@ -16,55 +25,70 @@ interface RoomModalProps {
   onClose: () => void;
 }
 
+/** O controle do servidor escolhido: só botões (conectar é sempre um clique). */
+export function RoomHostControls({
+  step,
+  message,
+  onConnect,
+  onPassword,
+}: {
+  step: RoomHostStep;
+  message: string | null;
+  onConnect: () => void;
+  onPassword: () => void;
+}) {
+  if (step === 'choose' || step === 'browse') return null;
+  return (
+    <div className="flex flex-col items-start gap-4">
+      {message && <div className="text-xs text-text-muted">{message}</div>}
+      {step === 'connect' && (
+        <Button size="sm" onClick={onConnect}>
+          Conectar
+        </Button>
+      )}
+      {step === 'password' && (
+        <Button size="sm" onClick={onPassword}>
+          Informar a senha
+        </Button>
+      )}
+      {step === 'wait' && <span className="text-xs text-text-muted">Conectando ao servidor…</span>}
+    </div>
+  );
+}
+
 export function RoomModal({ isOpen, onClose }: RoomModalProps) {
   const api = typeof window !== 'undefined' ? window.escritorio : undefined;
+  const modal = useMemo(() => (api ? createRoomModalController(api) : null), [api]);
   const hosts = useHosts();
-  const [alias, setAlias] = useState('');
-  const [path, setPath] = useState('');
-  const [name, setName] = useState('');
-  const [nameTouched, setNameTouched] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [form, setForm] = useState<RoomForm>(openRoomForm);
   const [passwordFor, setPasswordFor] = useState<string | null>(null);
 
-  const host = hosts.find((h) => h.alias === alias);
-  const state = host?.status.state;
-  const connected = state === 'connected';
+  const host = hosts.find((h) => h.alias === form.alias);
+  const step = roomHostStep(host);
+  const connected = step === 'browse';
 
-  // Abrir limpa tudo; sem servidor escolhido, sugere o primeiro.
+  // Abrir limpa tudo, sem servidor escolhido.
   useEffect(() => {
     if (!isOpen) return;
-    setPath('');
-    setName('');
-    setNameTouched(false);
-    setError(null);
+    setForm(openRoomForm());
     setPasswordFor(null);
   }, [isOpen]);
+  // O servidor deixou de pedir senha (conectou ou falhou de outro jeito): fecha o diálogo.
   useEffect(() => {
-    if (isOpen && !alias && hosts.length > 0) setAlias(hosts[0].alias);
-  }, [isOpen, alias, hosts]);
+    if (passwordFor !== null && step !== 'password') setPasswordFor(null);
+  }, [passwordFor, step]);
 
-  // Servidor escolhido e ainda não conectado: conecta (ou pede a senha).
-  useEffect(() => {
-    if (!isOpen || !api || !state) return;
-    const action = chipAction(state);
-    if (action === 'password') setPasswordFor(alias);
-    else if (state === 'idle') void api.hosts.connect(alias).catch(() => {});
-    else if (state === 'connected') setPasswordFor(null);
-  }, [isOpen, api, alias, state]);
+  if (!api || !modal) return null;
 
-  const choosePath = (p: string) => {
-    setPath(p);
-    if (!nameTouched) setName(defaultRoomName(p));
-  };
+  const choosePath = (p: string) =>
+    setForm((f) => ({ ...f, path: p, name: f.nameTouched ? f.name : defaultRoomName(p) }));
 
   const save = async () => {
-    if (!api) return;
-    const r = await saveRoom(api, { hostAlias: alias, path, name });
+    const r = await saveRoom(api, { hostAlias: form.alias, path: form.path, name: form.name });
     if (r.ok) onClose();
-    else setError(r.error);
+    else setForm((f) => ({ ...f, error: r.error }));
   };
 
-  if (!api) return null;
   const message = host?.status.message ?? null;
   return (
     <>
@@ -73,14 +97,16 @@ export function RoomModal({ isOpen, onClose }: RoomModalProps) {
           <label className="flex flex-col gap-2 text-xs text-text-muted">
             Servidor
             <select
-              value={alias}
+              value={form.alias}
               onChange={(e) => {
-                setAlias(e.target.value);
-                setPath('');
-                setError(null);
+                const alias = e.target.value;
+                setForm((f) => modal.select(f, alias));
               }}
               className="text-sm py-2 px-4 bg-bg border-2 border-border rounded-none text-text"
             >
+              <option value="" disabled>
+                {ROOM_HOST_PLACEHOLDER}
+              </option>
               {hosts.map((h) => (
                 <option key={h.alias} value={h.alias}>
                   {h.alias}
@@ -88,37 +114,34 @@ export function RoomModal({ isOpen, onClose }: RoomModalProps) {
               ))}
             </select>
           </label>
-          {host && !connected && message && <div className="text-xs text-text-muted">{message}</div>}
-          {host && !connected && ['idle', 'connecting', 'installing', 'tunneling', 'reconnecting'].includes(state ?? '') && (
-            <span className="text-xs text-text-muted">Conectando ao servidor…</span>
-          )}
-          {host && !connected && (state === 'needs_password' || state === 'auth_required') && (
-            <Button size="sm" onClick={() => setPasswordFor(alias)}>
-              Informar a senha
-            </Button>
-          )}
+          <RoomHostControls
+            step={step}
+            message={message}
+            onConnect={() => void modal.connect(host)}
+            onPassword={() => setPasswordFor(form.alias)}
+          />
           <div className="flex flex-col gap-2 text-xs text-text-muted">
             <span>Pasta</span>
-            {path && <span className="text-sm text-text">{path}</span>}
+            {form.path && <span className="text-sm text-text">{form.path}</span>}
             {connected && (
-              <FolderBrowser hostAlias={alias} user={host?.user ?? null} onUse={choosePath} />
+              <FolderBrowser hostAlias={form.alias} user={host?.user ?? null} onUse={choosePath} />
             )}
           </div>
           <label className="flex flex-col gap-2 text-xs text-text-muted">
             Nome
             <input
               type="text"
-              value={name}
+              value={form.name}
               onChange={(e) => {
-                setName(e.target.value);
-                setNameTouched(true);
+                const name = e.target.value;
+                setForm((f) => ({ ...f, name, nameTouched: true }));
               }}
               className="text-sm py-2 px-4 bg-bg border-2 border-border rounded-none text-text"
             />
           </label>
-          {error && (
+          {form.error && (
             <div role="alert" className="text-xs text-danger">
-              {error}
+              {form.error}
             </div>
           )}
           <div className="flex items-center justify-end gap-8 pt-4">

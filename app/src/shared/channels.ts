@@ -13,6 +13,8 @@ export const IPC = {
   roomsListDirs: 'rooms:listDirs',
   chatKeyOf: 'chat:keyOf',
   chatRequest: 'chat:request',
+  /** O último resumo do agente visto pelo app (a gaveta de chat abre com ele). */
+  chatSummaryOf: 'chat:summaryOf',
   // renderer → main, sem resposta (ipcRenderer.send / ipcMain.on)
   /** O preload acabou de carregar: uma página nova (ou recarregada) começa sem assinaturas nem chat em foco. */
   rendererReady: 'app:rendererReady',

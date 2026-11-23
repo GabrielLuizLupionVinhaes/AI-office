@@ -38,6 +38,10 @@ const BLOCKING: readonly HostState[] = ['error', 'auth_required', 'host_key_chan
 
 const SSH_EXE = 'C:\\Windows\\System32\\OpenSSH\\ssh.exe';
 const IDLE_STATUS: HostStatus = { state: 'idle', message: null, deferredUpdate: false, serviceVersion: null };
+/** A mesma mensagem do HostConnection para um servidor que pede senha. */
+const NEEDS_PASSWORD_STATUS: HostStatus = {
+  state: 'needs_password', message: 'Digite a senha do servidor.', deferredUpdate: false, serviceVersion: null,
+};
 
 /**
  * Decide quando e como o app entra nos servidores do usuário, que são compartilhados: logins que falham podem
@@ -56,7 +60,10 @@ export class HostManager {
    * (se existir): ela não aparece em `list()`, mas `shutdown()` ainda a desconecta.
    */
   private readonly connections = new Map<string, HostConnection>();
-  /** Servidores que estavam conectados e ainda não avisaram a queda à ponte. */
+  /**
+   * Servidores cujo cliente a ponte já assinou (`onClient`) ou que chegaram a `connected`, e que ainda não avisaram
+   * a queda: o welcome pode ter animado os agentes antes mesmo do `connected`.
+   */
   private readonly online = new Set<string>();
   /** `hosts.json`: o que cada servidor já mostrou, para o próximo início não repetir um login que vai falhar. */
   private readonly marks: Map<string, HostMarks>;
@@ -91,15 +98,23 @@ export class HostManager {
       alias: entry.alias,
       hostName: entry.hostName,
       user: entry.user,
-      status: this.connections.get(entry.alias)?.status ?? { ...IDLE_STATUS },
+      status: this.statusOf(entry.alias),
       inUse: withRooms.has(entry.alias),
       rememberedPassword: this.vault.isRemembered(entry.alias),
     }));
   }
 
+  /**
+   * Sem senha, um servidor que pede senha e não tem uma conhecida fica como está: a tentativa só com a chave
+   * (`PasswordAuthentication=no`) falharia de novo no servidor compartilhado. A interface pede a senha.
+   */
   async connect(alias: string, password?: { value: string; remember: boolean }): Promise<void> {
     this.requireOpen();
     this.requireKnown(alias);
+    if (!password && this.waitsForPassword(alias)) {
+      this.emit(); // a tela recebe de novo o `needs_password` e abre o diálogo
+      return;
+    }
     this.setMark(alias, 'blocked', undefined); // o usuário agiu: vale tentar de novo
     await this.connectionFor(alias).connect(password);
   }
@@ -163,6 +178,23 @@ export class HostManager {
     this.clientListeners.clear();
   }
 
+  /**
+   * O estado da conexão; parado, um servidor marcado como "precisa de senha" e sem senha conhecida aparece como
+   * `needs_password`: o clique no chip abre o diálogo em vez de uma tentativa só com a chave, que falharia.
+   */
+  private statusOf(alias: string): HostStatus {
+    const status = this.connections.get(alias)?.status;
+    if (status && status.state !== 'idle') return status;
+    if (this.waitsForPassword(alias)) return { ...NEEDS_PASSWORD_STATUS };
+    return status ?? { ...IDLE_STATUS };
+  }
+
+  /** Parado, já pediu senha e não há uma conhecida (lembrada ou digitada nesta execução). */
+  private waitsForPassword(alias: string): boolean {
+    const state = this.connections.get(alias)?.status.state ?? 'idle';
+    return state === 'idle' && this.marks.get(alias)?.needsPassword === true && this.vault.get(alias) === null;
+  }
+
   private requireOpen(): void {
     if (this.closed) throw new Error('O app está encerrando: não é possível conectar.');
   }
@@ -182,6 +214,7 @@ export class HostManager {
     this.unsubscribers.push(
       connection.onClient((client) => {
         this.bridge.attachHost(alias, client);
+        this.online.add(alias); // o welcome deste cliente pode chegar antes do `connected`
         this.emitClient(alias, client);
       }),
       connection.onStatus((status) => this.onStatus(alias, status)),
@@ -207,7 +240,8 @@ export class HostManager {
       // Só um login por chave (sem senha conhecida) mostra que a senha deixou de ser necessária.
       if (this.vault.get(alias) === null) this.setMark(alias, 'needsPassword', undefined);
     } else {
-      if (this.online.delete(alias)) this.bridge.hostOffline(alias); // uma vez por transição
+      // Uma vez por episódio: saiu de `connected`, ou a tentativa com cliente assinado terminou sem chegar lá.
+      if (this.online.delete(alias)) this.bridge.hostOffline(alias);
       if (state === 'needs_password' || state === 'auth_required') this.setMark(alias, 'needsPassword', true);
       if (BLOCKING.includes(state)) this.setMark(alias, 'blocked', state);
     }

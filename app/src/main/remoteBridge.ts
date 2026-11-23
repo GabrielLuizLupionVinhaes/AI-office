@@ -52,6 +52,8 @@ interface Tracked {
   awaiting: boolean;
   /** Pedidos em aberto (permissão, pergunta, plano). */
   requests: Map<string, RequestKind>;
+  /** O último resumo do serviço (welcome, agent_updated ou a resposta do agent.create), para o chat. */
+  summary: AgentSummary;
 }
 
 interface HostLink { client: ServiceClient | null; unsubscribe: Array<() => void>; offline: boolean }
@@ -209,6 +211,15 @@ export class RemoteBridge {
     return this.agents.get(keyOfStrings(key.hostAlias, key.agentId))?.officeId ?? null;
   }
 
+  /**
+   * O último resumo deste agente (o servidor offline mantém o último conhecido); null se ele não está no escritório.
+   * A gaveta de chat abre com ele: um agente parado não manda outro `agent_updated` tão cedo.
+   */
+  summaryOf(key: AgentKey): AgentSummary | null {
+    const summary = this.agents.get(keyOfStrings(key.hostAlias, key.agentId))?.summary;
+    return summary ? { ...summary, pending: [...(Array.isArray(summary.pending) ? summary.pending : [])] } : null;
+  }
+
   // ── Serviço → escritório ──────────────────────────────────────────────
 
   /** Cria os que faltam, atualiza os existentes e remove os que sumiram (ou estão fechados). */
@@ -291,6 +302,7 @@ export class RemoteBridge {
       return t;
     }
     existing.name = summary.name;
+    existing.summary = summary;
     this.setConfiguredModel(existing, summary.model);
     if (opts.reconcile) this.reconcile(existing, summary);
     return existing;
@@ -333,7 +345,7 @@ export class RemoteBridge {
 
     const t: Tracked = {
       key: { hostAlias, agentId: summary.agentId }, keyStr, officeId, roomId: room.roomId, name: summary.name,
-      configuredModel: summary.model, liveModel: '', awaiting: false, requests: new Map(),
+      configuredModel: summary.model, liveModel: '', awaiting: false, requests: new Map(), summary,
     };
     this.agents.set(keyStr, t);
     this.byOffice.set(officeId, t);

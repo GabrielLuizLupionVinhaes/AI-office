@@ -1,8 +1,17 @@
 // escritorio-ia: arquivo novo. Barra discreta com um chip por servidor (com sala ou conectado).
+// Clicar num chip conectado pergunta antes (`Desconectar de <alias>?`), num balão junto a ele.
 import { useCallback, useEffect, useState } from 'react';
 
+import { Button } from '../components/ui/Button.js';
 import type { HostView } from './api.js';
-import { chipAction, chipTitle, statusText, visibleHosts } from './hostsLogic.js';
+import {
+  chipTitle,
+  confirmTarget,
+  disconnectQuestion,
+  onChipClick,
+  statusText,
+  visibleHosts,
+} from './hostsLogic.js';
 import { PasswordDialog } from './PasswordDialog.js';
 import { useHosts } from './useHosts.js';
 
@@ -15,29 +24,73 @@ const STATE_COLOR: Record<string, string> = {
   auth_required: 'text-status-permission',
 };
 
+function DisconnectConfirm({
+  alias,
+  onConfirm,
+  onCancel,
+}: {
+  alias: string;
+  onConfirm: () => void;
+  onCancel: () => void;
+}) {
+  const question = disconnectQuestion(alias);
+  return (
+    <div
+      role="dialog"
+      aria-label={question}
+      className="absolute top-full left-0 mt-2 z-30 flex flex-col gap-4 py-4 px-6 bg-bg border-2 border-border text-xs text-text whitespace-nowrap"
+    >
+      <span>{question}</span>
+      <div className="flex items-center justify-end gap-4">
+        <Button variant="ghost" size="sm" onClick={onCancel}>
+          Cancelar
+        </Button>
+        <Button variant="accent" size="sm" onClick={onConfirm}>
+          Desconectar
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 export function HostChips({
   hosts,
   onChip,
+  confirmFor = null,
+  onConfirmDisconnect = () => {},
+  onCancelDisconnect = () => {},
 }: {
   hosts: HostView[];
   onChip: (host: HostView) => void;
+  /** O chip com o balão `Desconectar de <alias>?` aberto. */
+  confirmFor?: string | null;
+  onConfirmDisconnect?: (alias: string) => void;
+  onCancelDisconnect?: () => void;
 }) {
   const shown = visibleHosts(hosts);
   if (shown.length === 0) return null;
   return (
     <div className="flex items-center gap-4">
       {shown.map((h) => (
-        <button
-          key={h.alias}
-          type="button"
-          title={chipTitle(h)}
-          onClick={() => onChip(h)}
-          className="flex items-center gap-4 text-xs py-1 px-6 bg-bg border-2 border-border rounded-none cursor-pointer text-text-muted hover:text-text"
-        >
-          <span>{h.alias}</span>
-          <span className={STATE_COLOR[h.status.state] ?? ''}>{statusText(h.status.state)}</span>
-          {h.status.deferredUpdate && <span>atualização pendente</span>}
-        </button>
+        <div key={h.alias} className="relative">
+          <button
+            type="button"
+            title={chipTitle(h)}
+            onClick={() => onChip(h)}
+            className="flex items-center gap-4 text-xs py-1 px-6 bg-bg border-2 border-border rounded-none cursor-pointer text-text-muted hover:text-text"
+          >
+            <span>{h.alias}</span>
+            <span className={STATE_COLOR[h.status.state] ?? ''}>{statusText(h.status.state)}</span>
+            {h.status.deferredUpdate && <span>atualização pendente</span>}
+          </button>
+          {confirmFor === h.alias && (
+            <DisconnectConfirm
+              alias={h.alias}
+              onConfirm={() => onConfirmDisconnect(h.alias)}
+              onCancel={onCancelDisconnect}
+            />
+          )}
+        </div>
       ))}
     </div>
   );
@@ -48,16 +101,21 @@ export function HostsBar() {
   const api = typeof window !== 'undefined' ? window.escritorio : undefined;
   const hosts = useHosts();
   const [passwordFor, setPasswordFor] = useState<string | null>(null);
+  const [confirmFor, setConfirmFor] = useState<string | null>(null);
 
   const onChip = useCallback(
     (h: HostView) => {
-      const action = chipAction(h.status.state);
-      if (action === 'password') setPasswordFor(h.alias);
-      else if (action === 'connect') void api?.hosts.connect(h.alias).catch(() => {});
-      else if (action === 'disconnect') void api?.hosts.disconnect(h.alias).catch(() => {});
+      setConfirmFor(null);
+      onChipClick(h, {
+        askPassword: (alias) => setPasswordFor(alias),
+        connect: (alias) => void api?.hosts.connect(alias).catch(() => {}),
+        askDisconnect: (alias) => setConfirmFor(alias),
+      });
     },
     [api],
   );
+  // O balão só vale enquanto o servidor continua conectado.
+  const confirming = confirmTarget(hosts, confirmFor);
 
   // Fecha o diálogo quando o servidor deixa de pedir senha (conectou ou falhou de outro jeito).
   const passwordHost = hosts.find((h) => h.alias === passwordFor);
@@ -71,7 +129,16 @@ export function HostsBar() {
   return (
     <>
       <div className="absolute top-8 left-8 z-20">
-        <HostChips hosts={hosts} onChip={onChip} />
+        <HostChips
+          hosts={hosts}
+          onChip={onChip}
+          confirmFor={confirming}
+          onConfirmDisconnect={(alias) => {
+            setConfirmFor(null);
+            void api.hosts.disconnect(alias).catch(() => {});
+          }}
+          onCancelDisconnect={() => setConfirmFor(null)}
+        />
       </div>
       <PasswordDialog
         alias={passwordFor}

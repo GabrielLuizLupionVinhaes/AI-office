@@ -267,7 +267,7 @@ export function handleClientMessage(
       const id = msg.id as number;
       const agent = store.get(id);
       if (agent && ctx.remote) { // escritorio-ia: fecha no serviço; sai do store quando a RemoteBridge souber
-        void closeRemote(ctx.remote, id); // escritorio-ia
+        void closeRemote(ctx.remote, id, send); // escritorio-ia
         break; // escritorio-ia
       } // escritorio-ia
       if (agent && runtime) {
@@ -520,18 +520,20 @@ async function launchRemote( // escritorio-ia
     await remote.launch(directoryPath, picked); // escritorio-ia
   } catch (err) { // escritorio-ia
     const reason = err instanceof Error ? err.message : String(err); // escritorio-ia
-    send({ type: 'directoryRejected', path: directoryPath, reason }); // escritorio-ia
+    send({ type: 'directoryRejected', path: directoryPath, reason, launch: true }); // escritorio-ia: launch = o aviso do escritório, não o editor de Directory
     return; // escritorio-ia
   } // escritorio-ia
   const recent = recordCharacterUse(picked); // escritorio-ia: como no caminho local, a escolha vai à frente do elenco
   if (recent) store.broadcast(recent); // escritorio-ia
 } // escritorio-ia
-/** escritorio-ia: closeAgent through the RemoteLauncher (fire-and-forget; a failure is only logged). */
-async function closeRemote(remote: RemoteLauncher, id: number): Promise<void> { // escritorio-ia
+/** escritorio-ia: closeAgent through the RemoteLauncher; a failure answers the asking office as agentCloseRejected. */
+async function closeRemote(remote: RemoteLauncher, id: number, send: WsSend): Promise<void> { // escritorio-ia
   try { // escritorio-ia
     await remote.close(id); // escritorio-ia
   } catch (err) { // escritorio-ia
     console.error(`[Pixel Agents] Closing remote agent ${id} failed:`, err); // escritorio-ia
+    const reason = err instanceof Error ? err.message : String(err); // escritorio-ia
+    send({ type: 'agentCloseRejected', id, reason }); // escritorio-ia: o escritório mostra o aviso
   } // escritorio-ia
 } // escritorio-ia
 /**

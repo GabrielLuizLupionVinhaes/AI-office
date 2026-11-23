@@ -62,6 +62,7 @@ describe('ipc', () => {
   let sent: unknown[][];
   let agentEvents: Array<[AgentKey, EventEnvelope, string]>;
   let keys: Map<number, AgentKey>;
+  let summaries: Map<string, AgentSummary>;
 
   function deps(): IpcDeps {
     return {
@@ -82,7 +83,10 @@ describe('ipc', () => {
         },
         remove: (roomId) => { rooms = rooms.filter((r) => r.roomId !== roomId); },
       },
-      bridge: { keyOf: (id) => keys.get(id) ?? null },
+      bridge: {
+        keyOf: (id) => keys.get(id) ?? null,
+        summaryOf: (key) => summaries.get(`${key.hostAlias}/${key.agentId}`) ?? null,
+      },
       broadcast: (message) => { broadcasts.push(message); },
       directories: () => rooms.map((r) => ({ name: r.name, path: `room://${r.roomId}`, source: 'host' as const })),
       send: (channel, ...args) => { sent.push([channel, ...args]); },
@@ -110,6 +114,7 @@ describe('ipc', () => {
     sent = [];
     agentEvents = [];
     keys = new Map();
+    summaries = new Map();
   });
 
   it('ipc routes chat requests to the host client and rejects unknown hosts', async () => {
@@ -277,6 +282,17 @@ describe('ipc', () => {
     expect(await ipc.handle(IPC.chatKeyOf, [8])).toEqual({ ok: true, value: null });
   });
 
+  it('chat.summaryOf answers the last summary the bridge saw, or null', async () => {
+    const ipc = createIpc(deps());
+    summaries.set('vps-a/ag-1', { ...summary('ag-1', 'API #1'), state: 'working' });
+    expect(await ipc.handle(IPC.chatSummaryOf, [{ hostAlias: 'vps-a', agentId: 'ag-1' }]))
+      .toEqual({ ok: true, value: { ...summary('ag-1', 'API #1'), state: 'working' } });
+    // Same id on another server, or an agent never seen: null (the drawer shows "—").
+    expect(await ipc.handle(IPC.chatSummaryOf, [{ hostAlias: 'vps-b', agentId: 'ag-1' }])).toEqual({ ok: true, value: null });
+    expect(await ipc.handle(IPC.chatSummaryOf, [{ hostAlias: 'vps-a', agentId: 'ag-9' }])).toEqual({ ok: true, value: null });
+    expect(ipc.invokeChannels).toContain(IPC.chatSummaryOf);
+  });
+
   it('ipc rejects malformed renderer input', async () => {
     const ipc = createIpc(deps());
     const a = attach('vps-a');
@@ -302,6 +318,10 @@ describe('ipc', () => {
     await bad(IPC.roomsListDirs, ['vps-a', '']);
     await bad(IPC.chatKeyOf, ['7']);
     await bad(IPC.chatKeyOf, [1.5]);
+    await bad(IPC.chatSummaryOf, [null]);
+    await bad(IPC.chatSummaryOf, [{ hostAlias: 'vps-a' }]);
+    await bad(IPC.chatSummaryOf, [{ hostAlias: 'vps-a', agentId: 'a\u0000b' }]);
+    await bad(IPC.chatSummaryOf, ['vps-a/ag-1']);
     await bad(IPC.chatRequest, [null, { type: 'host.info' }]);
     await bad(IPC.chatRequest, [{ hostAlias: 'vps-a' }, { type: 'host.info' }]);
     await bad(IPC.chatRequest, [{ hostAlias: 'vps-a', agentId: 'ag-1' }, { type: 'agent.send', agentId: 'ag-1' }]);

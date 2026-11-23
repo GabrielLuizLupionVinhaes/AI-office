@@ -17,6 +17,7 @@ import { createIpc, type Ipc } from './ipc.js';
 import { isAllowedNavigation, originOf, routeNavigation, routeWindowOpen } from './navigation.js';
 import { createNotifier, type NotificationText } from './notifications.js';
 import { resolveAppPaths } from './paths.js';
+import { windowSizeOptions } from './windowOptions.js';
 
 const WINDOW_TITLE = 'Escritório de IAs';
 const APP_USER_MODEL_ID = 'br.escritorio-ia.app';
@@ -82,8 +83,7 @@ function openExternal(url: string): void {
 function createWindow(officeOrigin: string): BrowserWindow {
   const window = new BrowserWindow({
     title: WINDOW_TITLE,
-    width: 1400,
-    height: 900,
+    ...windowSizeOptions(), // nunca estreita a ponto de virar a casca móvel do webview (sem gaveta de chat)
     show: false,
     autoHideMenuBar: true,
     backgroundColor: '#1e1e2e',
@@ -187,7 +187,7 @@ const PROBE = `(async () => {
   const shape = {
     hosts: ['list', 'connect', 'disconnect', 'onChange'],
     rooms: ['list', 'add', 'remove', 'listDirs'],
-    chat: ['keyOf', 'request', 'subscribe', 'onAgentSummary', 'onResync', 'setFocused'],
+    chat: ['keyOf', 'summaryOf', 'request', 'subscribe', 'onAgentSummary', 'onResync', 'setFocused'],
   };
   for (const [group, names] of Object.entries(shape)) {
     for (const name of names) if (typeof (api[group] || {})[name] !== 'function') problems.push(group + '.' + name + ' ausente');
@@ -198,6 +198,7 @@ const PROBE = `(async () => {
   const hosts = await api.hosts.list();
   if (!Array.isArray(hosts)) problems.push('hosts.list não devolveu uma lista');
   if ((await api.chat.keyOf(987654)) !== null) problems.push('chat.keyOf de agente inexistente não é null');
+  if ((await api.chat.summaryOf({ hostAlias: 'x', agentId: 'y' })) !== null) problems.push('chat.summaryOf de agente inexistente não é null');
   let refused = false;
   try { await api.chat.request({ hostAlias: 'x', agentId: 'y' }, { type: 'agent.create' }); } catch { refused = true; }
   if (!refused) problems.push('chat.request aceitou um pedido malformado');

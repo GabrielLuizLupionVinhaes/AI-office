@@ -6,7 +6,13 @@ import { useCallback, useEffect, useState } from 'react';
 import { TERMINAL_DRAWER_DEFAULT_WIDTH_PX } from '../constants.js';
 import { clampDrawerWidth } from '../hooks/drawerWidth.js';
 import type { AgentKey, AgentSummary, Room } from './api.js';
-import { applyChatFocus, chatHeader, type ChatHeader, openChatFor } from './chatLogic.js';
+import {
+  applyChatFocus,
+  type ChatHeader,
+  followSummary,
+  headerFor,
+  openChatFor,
+} from './chatLogic.js';
 import { useHosts } from './useHosts.js';
 
 interface Opened {
@@ -24,12 +30,11 @@ export interface ChatDrawerController {
   onResizeStart: (e: ReactMouseEvent) => void;
 }
 
-const sameKey = (a: AgentKey, b: AgentKey) =>
-  a.hostAlias === b.hostAlias && a.agentId === b.agentId;
-
 export function useChatDrawer({ besidePx = 0 }: { besidePx?: number } = {}): ChatDrawerController {
   const [opened, setOpened] = useState<Opened | null>(null);
-  const [summary, setSummary] = useState<AgentSummary | null>(null);
+  // O resumo vale só para o agente de que veio: trocar de agente não mostra o do anterior, e reabrir o mesmo
+  // mantém o dele (a assinatura continua a mesma).
+  const [latest, setLatest] = useState<{ keyId: string; summary: AgentSummary } | null>(null);
   const [rooms, setRooms] = useState<Room[]>([]);
   const hosts = useHosts();
   const [preferredWidthPx, setPreferredWidthPx] = useState(TERMINAL_DRAWER_DEFAULT_WIDTH_PX);
@@ -44,7 +49,6 @@ export function useChatDrawer({ besidePx = 0 }: { besidePx?: number } = {}): Cha
   const open = useCallback(async (officeAgentId: number) => {
     const key = await openChatFor(window.escritorio, officeAgentId);
     if (!key) return false;
-    setSummary(null);
     setOpened({ officeAgentId, key });
     return true;
   }, []);
@@ -62,7 +66,8 @@ export function useChatDrawer({ besidePx = 0 }: { besidePx?: number } = {}): Cha
   const keyId = key ? `${key.hostAlias}/${key.agentId}` : null;
   useEffect(() => applyChatFocus(window.escritorio, key), [keyId]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Nome e estado do agente (resumos), e as salas (para mostrar `servidor · pasta`).
+  // Nome e estado do agente (o último resumo que o app viu, ao abrir, e os novos), e as salas (para mostrar
+  // `servidor · pasta`).
   useEffect(() => {
     const api = window.escritorio;
     if (!api || !key) return;
@@ -71,12 +76,11 @@ export function useChatDrawer({ besidePx = 0 }: { besidePx?: number } = {}): Cha
       .list()
       .then((r) => alive && setRooms(r))
       .catch(() => {});
-    const off = api.chat.onAgentSummary((k, s) => {
-      if (sameKey(k, key)) setSummary(s);
-    });
+    const id = `${key.hostAlias}/${key.agentId}`;
+    const stop = followSummary(api, key, (summary) => setLatest({ keyId: id, summary }));
     return () => {
       alive = false;
-      off();
+      stop();
     };
   }, [keyId]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -101,22 +105,15 @@ export function useChatDrawer({ besidePx = 0 }: { besidePx?: number } = {}): Cha
     [widthPx, besidePx],
   );
 
-  let header: ChatHeader | null = null;
-  if (opened) {
-    const cwd = summary?.cwd ?? '';
-    const room = rooms.find(
-      (r) =>
-        r.hostAlias === opened.key.hostAlias &&
-        (cwd === '' || cwd === r.path || cwd.startsWith(`${r.path}/`)),
-    );
-    header = chatHeader({
-      name: summary?.name ?? `Agente ${opened.officeAgentId}`,
-      hostAlias: opened.key.hostAlias,
-      roomPath: room?.path ?? cwd,
-      agentState: summary?.state ?? 'idle',
-      hostState: hosts.find((h) => h.alias === opened.key.hostAlias)?.status.state,
-    });
-  }
+  const header: ChatHeader | null = opened
+    ? headerFor({
+        officeAgentId: opened.officeAgentId,
+        key: opened.key,
+        summary: latest && latest.keyId === keyId ? latest.summary : null,
+        rooms,
+        hostState: hosts.find((h) => h.alias === opened.key.hostAlias)?.status.state,
+      })
+    : null;
 
   return {
     isOpen: opened !== null,
