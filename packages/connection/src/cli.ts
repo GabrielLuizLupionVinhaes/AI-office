@@ -87,11 +87,9 @@ CANDS=()
 
 # Mesma regra do bloco comum de install.sh: só é o nosso serviço quem passar por tudo isto.
 is_our_service() {
-  local pid="$1" app_dir='' proc_cwd='' name='' arg='' count=0 first='' second=''
+  local pid="$1" app_dir='' proc_cwd='' arg='' count=0 first='' second=''
   [[ "$pid" =~ ^[1-9][0-9]*$ ]] || return 1
   kill -0 "$pid" 2>/dev/null || return 1
-  IFS= read -r name 2>/dev/null < "/proc/$pid/comm" || [ -n "$name" ] || return 1
-  [ "$name" = node ] || return 1
   app_dir="$(cd "$APP" 2>/dev/null && pwd -P)" || return 1
   proc_cwd="$(readlink "/proc/$pid/cwd" 2>/dev/null)" || return 1
   [ -n "$app_dir" ] && [ -n "$proc_cwd" ] && [ "$proc_cwd" = "$app_dir" ] || return 1
@@ -104,15 +102,18 @@ is_our_service() {
   case "$second" in service.mjs | */service.mjs) ;; *) return 1 ;; esac
 }
 
-# Candidatos: a varredura de /proc (primeiro filtro: o comm, lido sem fork); o pid do server.json também aparece nela.
+# Candidatos: a varredura de /proc; o pid do server.json também aparece nela. O primeiro filtro é o executável,
+# um binário de "$BASE/runtime" (o Node privado), pelo readlink do link mágico /proc/<pid>/exe, que não faz I/O
+# na montagem do processo nem pega a memória dele. O nome do processo não serve: no Node 24 o comm é "MainThread".
 collect() {
-  local entry='' pid='' name=''
+  local entry='' pid='' exe='' runtime_dir=''
   CANDS=()
+  runtime_dir="$(cd "$BASE/runtime" 2>/dev/null && pwd -P)" || return 0
+  [ -n "$runtime_dir" ] || return 0
   for entry in /proc/[1-9]*; do
     pid="\${entry#/proc/}"
-    name=''
-    IFS= read -r name 2>/dev/null < "$entry/comm" || [ -n "$name" ] || continue
-    [ "$name" = node ] || continue
+    exe="$(readlink "$entry/exe" 2>/dev/null)" || continue
+    case "$exe" in "$runtime_dir"/*) ;; *) continue ;; esac
     if is_our_service "$pid"; then CANDS+=("$pid"); fi
   done
 }

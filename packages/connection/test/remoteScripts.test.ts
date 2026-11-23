@@ -164,21 +164,22 @@ describe('remote scripts', () => {
     ]);
   });
 
-  it("install.sh scans /proc by program name without touching other processes' folders", () => {
+  it("install.sh scans /proc by the private node's executable without touching other processes' folders", () => {
     const install = readRemoteScript('install.sh');
     const start = install.indexOf('scan_service_pids() {');
     expect(start).toBeGreaterThan(-1);
     const scan = install.slice(start, install.indexOf('\n}\n', start));
-    // Nada de stat ou -ef no cwd de outro processo: numa montagem parada (NFS, sshfs) isso travaria, com a trava
-    // da instalação na mão. A varredura nem cita o cwd: ele só é comparado pelo readlink, na checagem completa.
-    expect(scan).not.toContain('cwd');
-    expect(codeLines(install).join('\n')).not.toMatch(/\s-ef\s/);
-    // O nome do programa (comm) vem antes de qualquer leitura do cmdline, que pega a memória do processo.
-    expect(scan).toContain('IFS= read -r name 2>/dev/null < "$entry/comm"');
-    expect(scan).not.toContain('cmdline');
-    const nameCheck = scan.indexOf('[ "$name" = node ] || continue');
-    expect(nameCheck).toBeGreaterThan(-1);
-    expect(nameCheck).toBeLessThan(scan.indexOf('is_our_service'));
+    // O primeiro filtro é o executável, um binário de "$BASE/runtime" (o comm não serve: no Node 24 ele é
+    // "MainThread"), pelo readlink do link mágico, sem I/O na montagem do processo nem a memória dele.
+    expect(scan).toContain('runtime_dir="$(cd "$BASE/runtime" 2>/dev/null && pwd -P)" || return 0');
+    expect(scan).toContain('[ -n "$runtime_dir" ] || return 0');
+    expect(scan).toContain('exe="$(readlink "$entry/exe" 2>/dev/null)" || continue');
+    expect(scan).toContain('case "$exe" in "$runtime_dir"/*) ;; *) continue ;; esac');
+    expect(scan.indexOf('"$runtime_dir"/*')).toBeLessThan(scan.indexOf('is_our_service'));
+    // Nada de stat ou -ef no cwd de outro processo (numa montagem parada isso travaria, com a trava na mão), e
+    // nem comm, stat ou cmdline na varredura: o cwd e o cmdline só aparecem na checagem completa.
+    for (const banned of ['cwd', 'comm', '/stat', 'cmdline', '-ef']) expect(scan).not.toContain(banned);
+    expect(codeLines(install).join('\n')).not.toMatch(/\s-ef\s|\/comm\b|\/stat\b/);
     const block = commonBlock(install);
     expect(block.indexOf('readlink "/proc/$pid/cwd"')).toBeLessThan(block.indexOf('"/proc/$pid/cmdline"'));
   });

@@ -66,8 +66,18 @@ describe('cli', () => {
     lines.forEach((l, i) => {
       if (/kill -TERM/.test(l)) expect(/is_our_service/.test(l) || /is_our_service/.test(lines[i - 1] ?? '')).toBe(true);
     });
-    for (const needle of ['/proc/$pid/comm', '/proc/$pid/cwd', '/proc/$pid/cmdline', 'pwd -P', 'service.mjs']) {
+    for (const needle of ['/proc/$pid/cwd', '/proc/$pid/cmdline', 'pwd -P', 'service.mjs']) {
       expect(STOP_SCRIPT).toContain(needle);
     }
+    // Candidatos pelo executável, um binário de "$BASE/runtime" (readlink do link mágico): o comm não identifica
+    // o serviço (no Node 24 ele é "MainThread"), e nem comm nem stat são lidos.
+    expect(STOP_SCRIPT).toContain('runtime_dir="$(cd "$BASE/runtime" 2>/dev/null && pwd -P)" || return 0');
+    expect(STOP_SCRIPT).toContain('exe="$(readlink "$entry/exe" 2>/dev/null)" || continue');
+    expect(STOP_SCRIPT).toContain('case "$exe" in "$runtime_dir"/*) ;; *) continue ;; esac');
+    expect(STOP_SCRIPT).not.toMatch(/\/comm\b|\/stat\b|\s-ef\s/);
+    // A mesma checagem de identidade do bloco comum: argv exato `node service.mjs`.
+    expect(STOP_SCRIPT).toContain('[ "$count" -eq 2 ] || return 1');
+    expect(STOP_SCRIPT).toContain('case "$first" in node | */node) ;; *) return 1 ;; esac');
+    expect(STOP_SCRIPT).toContain('case "$second" in service.mjs | */service.mjs) ;; *) return 1 ;; esac');
   });
 });

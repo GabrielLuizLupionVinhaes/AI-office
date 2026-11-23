@@ -194,27 +194,23 @@ exit_if_running() {
 
 # Põe em SERVICE_PIDS todo processo vivo do serviço desta instalação, com ou sem server.json: uma partida que
 # ainda não gravou o server.json (load demorado, disco lento) também conta.
-# A varredura passa por todos os processos do servidor, então o primeiro filtro é o nome do programa (comm),
-# lido sem fork e sem tocar na pasta nem na memória do processo: com um processo preso numa montagem parada
-# (NFS, sshfs), um stat do cwd dele ou a leitura do cmdline travariam com a trava na mão. Só um "node" segue para
-# is_our_service, que compara o cwd pelo readlink e só depois lê o cmdline.
+# A varredura passa por todos os processos do servidor, então o primeiro filtro é o executável: só segue quem
+# roda um binário de "$BASE/runtime", o Node privado (também o runtime/node.old apagado, quando o ensure_node
+# acabou de trocar o runtime debaixo de um serviço antigo). O nome do processo não serve: no Node 24 o comm é
+# "MainThread". O exe vem do readlink do link mágico /proc/<pid>/exe, que não faz I/O na montagem do processo
+# nem pega a memória dele (kernel 4.1 ou mais novo): um processo preso numa montagem parada (NFS, sshfs) não
+# trava a varredura, que roda com a trava na mão. Nada de stat no cwd de outro processo: is_our_service compara o
+# cwd pelo readlink e só depois lê o cmdline.
 scan_service_pids() {
-  local entry='' pid='' name='' line='' from_stat=no
+  local entry='' pid='' exe='' runtime_dir=''
   SERVICE_PIDS=()
-  # O Linux tem /proc/<pid>/comm; o Cygwin do Git Bash, onde rodam os testes, só tem o nome no stat.
-  [ -e /proc/self/comm ] || from_stat=yes
+  # Sem runtime não há serviço nosso rodando.
+  runtime_dir="$(cd "$BASE/runtime" 2>/dev/null && pwd -P)" || return 0
+  [ -n "$runtime_dir" ] || return 0
   for entry in /proc/[1-9]*; do
     pid="${entry#/proc/}"
-    name=''
-    line=''
-    if [ "$from_stat" = yes ]; then
-      IFS= read -r line 2>/dev/null < "$entry/stat" || [ -n "$line" ] || continue
-      line="${line#*"("}"
-      name="${line%")"*}"
-    else
-      IFS= read -r name 2>/dev/null < "$entry/comm" || [ -n "$name" ] || continue
-    fi
-    [ "$name" = node ] || continue
+    exe="$(readlink "$entry/exe" 2>/dev/null)" || continue
+    case "$exe" in "$runtime_dir"/*) ;; *) continue ;; esac
     if is_our_service "$pid"; then SERVICE_PIDS+=("$pid"); fi
   done
 }

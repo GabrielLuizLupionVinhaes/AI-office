@@ -1,22 +1,26 @@
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { buildServiceBundle, NODE_VERSION, parseStatusOutput, readRemoteScript, type RemoteStatus } from '../src/bundle.js';
+import { STOP_SCRIPT } from '../src/cli.js';
 
 // Roda o install.sh de verdade num HOME temporário: uname, ldd, setsid e curl são stubs e o Node e o npm são
-// falsos. O serviço falso é uma cópia do bash chamada node, com o argv do serviço de verdade (`node service.mjs`,
-// via exec -a): o kernel o vê com o nome "node". Nada sai da pasta temporária e nada usa a rede (os proxies
-// apontam para uma porta morta caso algo escape dos stubs). Todo processo falso sai sozinho em uns 60 s, e o
-// teste só mata o que ele mesmo criou.
+// falsos. O serviço falso reproduz o que o servidor real mostra do serviço: o executável fica em
+// "$BASE/runtime/node/bin" (uma cópia do bash, chamada MainThread porque esse é o nome que o kernel mostra do Node
+// 24), o argv é `node service.mjs` (exec -a) e o cwd é a pasta do app. O bin/node do runtime é um script que
+// responde ao `node -v` e passa o "node service.mjs" para essa cópia. Nada sai da pasta temporária e nada usa a
+// rede (os proxies apontam para uma porta morta caso algo escape dos stubs). Todo processo falso sai sozinho em
+// uns 60 s, e o teste só mata o que ele mesmo criou.
 
 const V1 = '0.1.0+aaaa1111';
 const V2 = '0.1.0+bbbb2222';
 const TOKEN = 'ab'.repeat(32);
 const DEAD_PROXY = 'http://127.0.0.1:9';
 const NODE_FOLDER = `node-${NODE_VERSION}-linux-x64`;
+const EXE = process.platform === 'win32' ? '.exe' : ''; // o Cygwin só executa uma cópia do bash com .exe
 
 /** A pasta como o bash a vê (/tmp/... no Git Bash), ou null sem um bash que a enxergue com /proc e xz. */
 function bashView(dir: string): string | null {
@@ -40,11 +44,12 @@ const usable = (() => {
 
 const FAKE_NODE = [
   '#!/usr/bin/env bash',
-  '# node falso: -v imprime a versão fixada; "node service.mjs" vira o serviço falso com o argv do de verdade',
+  '# node falso: -v imprime a versão fixada; "node service.mjs" vira o serviço falso, rodando a cópia do bash',
+  '# MainThread desta mesma pasta com o argv do serviço de verdade',
   `if [ "$#" -eq 1 ] && [ "$1" = -v ]; then echo '${NODE_VERSION}'; exit 0; fi`,
   'if [ "$#" -eq 1 ] && [ "$1" = service.mjs ]; then',
   '  echo "$$" >> "$FAKE_DIR/launches"',
-  '  exec -a node "$FAKE_NODE_BIN" service.mjs',
+  '  exec -a node "${0%/*}/MainThread" service.mjs',
   'fi',
   'echo "node falso: $*" >&2',
   'exit 1',
@@ -174,8 +179,13 @@ interface Tracked { pid: string; child: ChildProcess }
 describe.skipIf(!usable)('install.sh', () => {
   let shared = '';
   let sharedView = '';
-  let nodeBin = '';
   const packages: Record<string, Buffer> = {};
+
+  /** A cópia do bash chamada MainThread (o "binário do Node") na pasta `bin`. */
+  function placeMainThread(bin: string): void {
+    copyFileSync(join(shared, 'nodebin', `MainThread${EXE}`), join(bin, `MainThread${EXE}`));
+    chmodSync(join(bin, `MainThread${EXE}`), 0o755);
+  }
 
   beforeAll(() => {
     shared = mkdtempSync(join(tmpdir(), 'escritorio-install-shared-'));
@@ -183,17 +193,18 @@ describe.skipIf(!usable)('install.sh', () => {
     mkdirSync(join(shared, 'stubs'));
     for (const [name, text] of Object.entries(STUBS)) writeExecutable(join(shared, 'stubs', name), text);
 
-    // Uma cópia do bash chamada node (node.exe no Windows): o kernel, e o Cygwin, a veem com o nome "node".
+    // Cópias do bash: MainThread vai para o runtime de cada teste; node fica aqui, fora de qualquer runtime, para
+    // um "node service.mjs" que roda outro Node.
     mkdirSync(join(shared, 'nodebin'));
-    const copied = spawnSync('bash', ['-c', 'cp "$(command -v bash)" "$1"', '_',
-      `${sharedView}/nodebin/${process.platform === 'win32' ? 'node.exe' : 'node'}`]);
+    const copied = spawnSync('bash', ['-c', 'cp "$(command -v bash)" "$1" && cp "$(command -v bash)" "$2"', '_',
+      `${sharedView}/nodebin/MainThread${EXE}`, `${sharedView}/nodebin/node${EXE}`]);
     expect(copied.status).toBe(0);
-    nodeBin = `${sharedView}/nodebin/node`;
 
     // O tar.xz "oficial" do Node falso e um SHASUMS256.txt certo (good) e outro adulterado (bad).
     mkdirSync(join(shared, 'nodesrc', NODE_FOLDER, 'bin'), { recursive: true });
     writeExecutable(join(shared, 'nodesrc', NODE_FOLDER, 'bin', 'node'), FAKE_NODE);
     writeExecutable(join(shared, 'nodesrc', NODE_FOLDER, 'bin', 'npm'), FAKE_NPM);
+    placeMainThread(join(shared, 'nodesrc', NODE_FOLDER, 'bin'));
     for (const kind of ['good', 'bad']) mkdirSync(join(shared, kind));
     const tarball = `${NODE_FOLDER}.tar.xz`;
     const made = spawnSync('bash', ['-c', 'tar -cJf "$1" -C "$2" "$3"', '_',
@@ -226,7 +237,8 @@ describe.skipIf(!usable)('install.sh', () => {
   });
 
   interface Sandbox {
-    root: string; base: string; app: string; fake: string; view: { root: string; home: string; fake: string };
+    root: string; base: string; app: string; fake: string;
+    view: { root: string; home: string; base: string; fake: string };
     children: ChildProcess[];
   }
   let sandboxes: Sandbox[] = [];
@@ -267,7 +279,8 @@ describe.skipIf(!usable)('install.sh', () => {
     const view = bashView(root)!;
     const sb: Sandbox = {
       root, base: join(root, 'home', '.escritorio-ia'), app: join(root, 'home', '.escritorio-ia', 'service', 'app'),
-      fake: join(root, 'fake'), view: { root: view, home: `${view}/home`, fake: `${view}/fake` }, children: [],
+      fake: join(root, 'fake'), children: [],
+      view: { root: view, home: `${view}/home`, base: `${view}/home/.escritorio-ia`, fake: `${view}/fake` },
     };
     mkdirSync(join(root, 'home'));
     mkdirSync(sb.fake);
@@ -281,6 +294,7 @@ describe.skipIf(!usable)('install.sh', () => {
     mkdirSync(bin, { recursive: true });
     writeExecutable(join(bin, 'node'), FAKE_NODE);
     writeExecutable(join(bin, 'npm'), FAKE_NPM);
+    placeMainThread(bin);
     mkdirSync(sb.app, { recursive: true });
     writeFileSync(join(sb.app, 'service.mjs'), FAKE_SERVICE);
     writeFileSync(join(sb.app, 'package.json'), JSON.stringify({ name: 'escritorio-ia-service', version }, null, 2) + '\n');
@@ -291,7 +305,7 @@ describe.skipIf(!usable)('install.sh', () => {
     return {
       ...process.env,
       HOME: sb.view.home, STUBS: `${sharedView}/stubs`, FIXTURES: `${sharedView}/good`, FAKE_DIR: sb.view.fake,
-      FAKE_NODE_BIN: nodeBin, FAKE_TOKEN: TOKEN, FAKE_OS: 'Linux', FAKE_ARCH: 'x86_64', FAKE_GLIBC: '2.35',
+      FAKE_TOKEN: TOKEN, FAKE_OS: 'Linux', FAKE_ARCH: 'x86_64', FAKE_GLIBC: '2.35',
       FAKE_REGISTER_DELAY: '0', FAKE_STUBBORN: '', INSTALL_SH: readRemoteScript('install.sh'),
       https_proxy: DEAD_PROXY, HTTPS_PROXY: DEAD_PROXY, http_proxy: DEAD_PROXY, HTTP_PROXY: DEAD_PROXY,
       all_proxy: DEAD_PROXY, ALL_PROXY: DEAD_PROXY, no_proxy: '', NO_PROXY: '',
@@ -318,13 +332,15 @@ describe.skipIf(!usable)('install.sh', () => {
     return existsSync(file) ? (/"pid":(\d+)/.exec(readFileSync(file, 'utf8'))?.[1] ?? null) : null;
   }
 
-  /** Um processo vivo na pasta do app com exatamente o argv dado (exec -a). O programa é a cópia do bash
-   *  chamada node (o nome que o kernel mostra é "node") ou o próprio bash; ele roda o service.mjs da pasta. */
+  /** Um processo vivo na pasta do app com exatamente o argv dado (exec -a), rodando o service.mjs da pasta. O
+   *  programa é o "binário do Node" do runtime do sandbox (padrão, como o serviço de verdade), uma cópia do bash
+   *  chamada node fora de qualquer runtime (`outside`, outro Node) ou o próprio bash. */
   async function startProcess(sb: Sandbox, argv: string[],
-    opts: { program?: 'node' | 'bash'; env?: Record<string, string> } = {}): Promise<Tracked> {
+    opts: { program?: 'runtime' | 'outside' | 'bash'; env?: Record<string, string> } = {}): Promise<Tracked> {
     const started = join(sb.fake, 'started');
     const before = lines(started).length;
-    const program = opts.program === 'bash' ? 'bash' : nodeBin;
+    const program = opts.program === 'bash' ? 'bash'
+      : opts.program === 'outside' ? `${sharedView}/nodebin/node` : `${sb.view.base}/runtime/node/bin/MainThread`;
     const child = spawn('bash', ['-c', 'name="$1"; prog="$2"; shift 2; exec -a "$name" "$prog" "$@"', '_',
       argv[0]!, program, ...argv.slice(1)], { cwd: sb.app, env: env(sb, opts.env), stdio: 'ignore' });
     sb.children.push(child);
@@ -382,16 +398,18 @@ describe.skipIf(!usable)('install.sh', () => {
     expect(readFileSync(join(sb.base, 'service', 'app.old', 'package.json'), 'utf8')).toContain(V1);
   }, 120_000);
 
-  /** Processos com um argumento service.mjs na pasta do app que não são `node service.mjs` (os dois primeiros
-   *  com o nome "node" no kernel); o do vim fica com o pid do server.json velho (o número passou a ele). */
+  /** Processos na pasta do app que não são o serviço: um `node service.mjs` de outro Node (fora de
+   *  "$BASE/runtime"), e, com o binário do runtime, um vim e um node com outro argv, mais um shell. O do vim fica
+   *  com o pid do server.json velho (o número passou a ele). */
   async function decoys(sb: Sandbox): Promise<{ vim: Tracked; all: Tracked[] }> {
     const quiet = { env: { FAKE_REGISTER_DELAY: 'never' } };
+    const otherNode = await startProcess(sb, ['node', 'service.mjs'], { ...quiet, program: 'outside' });
     const vim = await startProcess(sb, ['vim', 'service.mjs'], quiet); // `vim service.mjs` na pasta do app
     const extraArgs = await startProcess(sb, ['node', '--norc', 'service.mjs'], quiet); // node com outro argv
     const shell = await startProcess(sb, ['bash', '-c', SHELL_DECOY, 'service.mjs'], { program: 'bash' });
     writeFileSync(join(sb.base, 'service', 'server.json'),
       `{"pid":${vim.pid},"port":1,"token":"ff","serviceVersion":"velho","protocolVersion":1}`);
-    return { vim, all: [vim, extraArgs, shell] };
+    return { vim, all: [otherNode, vim, extraArgs, shell] };
   }
 
   it('never signals a process with a service.mjs argument in the app dir that is not node service.mjs', async () => {
@@ -428,6 +446,21 @@ describe.skipIf(!usable)('install.sh', () => {
     expect(lines(join(sb.fake, 'terms'))).toEqual([]);
     await settle();
     for (const decoy of all) expect(running(decoy.child), decoy.pid).toBe(true);
+  }, 120_000);
+
+  it("the stop-service script stops our instance and leaves everything else alone", async () => {
+    const sb = sandbox();
+    preinstall(sb, V1);
+    const { all } = await decoys(sb);
+    const ours = await startProcess(sb, ['node', 'service.mjs'], { env: { FAKE_REGISTER_DELAY: 'never' } });
+    const stop = () => spawnSync('bash', ['-s'], { input: STOP_SCRIPT, env: env(sb), encoding: 'utf8', timeout: 60_000 });
+    const first = stop();
+    expect(first.stdout).toBe('ESCRITORIO_STOP parado\n');
+    expect(await exitedWithin(ours.child, 10_000)).toBe(true);
+    expect(lines(join(sb.fake, 'terms')).map((line) => line.split(' ')[0])).toEqual([ours.pid]);
+    await settle();
+    for (const decoy of all) expect(running(decoy.child), decoy.pid).toBe(true);
+    expect(stop().stdout).toBe('ESCRITORIO_STOP nada_a_parar\n');
   }, 120_000);
 
   it('fails without touching anything when server.json has an unreadable pid', () => {
