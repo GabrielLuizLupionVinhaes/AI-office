@@ -16,6 +16,8 @@ export interface AgentRecord {
 export interface AgentDeps {
   record: AgentRecord; log: EventLog; sdk: SdkAdapter; idleTimeoutMs: number;
   onChange: (agent: Agent) => void; isRoot: boolean;
+  /** Começa em `sleeping` (agente restaurado), sem gravar evento de estado. */
+  startAsleep?: boolean;
 }
 
 /** Um processo do SDK em modo streaming: a fila de entrada e a query que a consome. */
@@ -60,7 +62,7 @@ export class Agent {
     this.idleTimeoutMs = deps.idleTimeoutMs;
     this.onChange = deps.onChange;
     this.isRoot = deps.isRoot;
-    this.rest = deps.record.closed ? 'closed' : 'idle';
+    this.rest = deps.record.closed ? 'closed' : deps.startAsleep ? 'sleeping' : 'idle';
     this.state = this.rest;
     this.broker = new RequestBroker((event) => {
       this.log.append(event);
