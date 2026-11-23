@@ -16,6 +16,12 @@ export const MOOD_KEYS = [
   'rain',
   'dawn',
   'arcade',
+  // escritorio-ia: climas no espírito dos jogos de 16 bits (músicas originais). No fim da lista: os códigos de
+  // música dos climas de antes não mudam.
+  'adventure',
+  'platform',
+  'racing',
+  'speed',
 ] as const;
 export type MoodKey = (typeof MOOD_KEYS)[number];
 export type MoodSetting = MoodKey | 'auto';
@@ -338,6 +344,124 @@ export const MOODS: Record<MoodKey, Mood> = {
     ],
     lead: [2, 1, 2],
   },
+  // escritorio-ia: Aventura — marcha heroica de mapa aberto: maior/dórico, andamento médio, arpejos e terças.
+  adventure: {
+    label: 'Aventura',
+    modes: [
+      ['ionian', 2],
+      ['dorian', 2],
+      ['mixolydian', 1],
+    ],
+    bpm: [104, 118],
+    density: 0.62,
+    bpc: [
+      [1, 2],
+      [2, 2],
+    ],
+    drums: 0.85,
+    kit: [
+      ['groove', 2],
+      ['hats', 1],
+    ],
+    harm: [
+      ['arp8', 3],
+      ['thirds', 2],
+      ['pad', 1],
+      ['echo', 1],
+    ],
+    bass: [
+      ['rootfifth', 3],
+      ['walk', 1],
+      ['pulse8', 1],
+    ],
+    lead: [1, 2, 1],
+  },
+  // escritorio-ia: Plataforma — saltitante e claro: maior/lídio, baixo andando, bateria presente.
+  platform: {
+    label: 'Plataforma',
+    modes: [
+      ['ionian', 3],
+      ['lydian', 1],
+      ['mixolydian', 1],
+    ],
+    bpm: [116, 128],
+    density: 0.7,
+    bpc: [
+      [1, 3],
+      [2, 1],
+    ],
+    drums: 0.9,
+    kit: [
+      ['groove', 2],
+      ['hats', 2],
+    ],
+    harm: [
+      ['arp8', 2],
+      ['thirds', 2],
+      ['arp16', 1],
+      ['off', 1],
+    ],
+    bass: [
+      ['walk', 3],
+      ['rootfifth', 2],
+      ['pulse8', 1],
+    ],
+    lead: [0, 1, 2],
+  },
+  // escritorio-ia: Corrida — rock de pista: menor/dórico, baixo pulsando em colcheias, bateria cheia.
+  racing: {
+    label: 'Corrida',
+    modes: [
+      ['aeolian', 2],
+      ['dorian', 2],
+      ['mixolydian', 1],
+    ],
+    bpm: [124, 136],
+    density: 0.74,
+    bpc: [
+      [1, 2],
+      [2, 1],
+    ],
+    drums: 1,
+    kit: [['groove', 4]],
+    harm: [
+      ['arp16', 2],
+      ['pad', 1],
+      ['thirds', 1],
+      ['off', 1],
+    ],
+    bass: [
+      ['pulse8', 4],
+      ['rootfifth', 1],
+    ],
+    lead: [2, 2, 1],
+  },
+  // escritorio-ia: Velocidade — rápido e brilhante: arpejos em semicolcheias, um acorde por compasso.
+  speed: {
+    label: 'Velocidade',
+    modes: [
+      ['ionian', 2],
+      ['mixolydian', 2],
+      ['lydian', 1],
+    ],
+    bpm: [118, 128],
+    density: 0.8,
+    bpc: [[1, 1]],
+    drums: 1,
+    kit: [
+      ['groove', 3],
+      ['hats', 1],
+    ],
+    harm: [
+      ['arp16', 3],
+      ['arp8', 1],
+    ],
+    bass: [
+      ['pulse8', 3],
+      ['walk', 1],
+    ],
+    lead: [2, 1],
+  },
 };
 
 /** Auto mode's base pull toward each mood. Arcade is never picked on its own. */
@@ -350,6 +474,11 @@ const AUTO_WEIGHT: Record<MoodKey, number> = {
   rain: 1,
   dawn: 1,
   arcade: 0,
+  // escritorio-ia: os climas de 16 bits só tocam quando escolhidos.
+  adventure: 0,
+  platform: 0,
+  racing: 0,
+  speed: 0,
 };
 const CALM: ReadonlySet<MoodKey> = new Set(['night', 'orbit', 'rain']);
 export const FORMS = [

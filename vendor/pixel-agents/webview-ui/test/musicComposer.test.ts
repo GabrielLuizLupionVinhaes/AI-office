@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 
 import { makeSong } from '../src/music/composer.js';
-import { chooseMood, MOOD_KEYS, type MoodKey } from '../src/music/moods.js';
+import { chooseMood, MOOD_KEYS, MOODS, type MoodKey } from '../src/music/moods.js';
 import { parseSongCode, songCode } from '../src/music/songCode.js';
 
 /** A tune's fingerprint: every field, every step. */
@@ -117,6 +117,38 @@ describe('music composer', () => {
     expect(afternoon.arcade ?? 0).toBe(0);
     expect(morning.dawn).toBeGreaterThan((afternoon.dawn ?? 0) * 4);
   });
+
+  // escritorio-ia: os climas no espírito dos jogos de 16 bits (músicas originais, compostas na hora).
+  it('has the 16-bit moods, labelled in Portuguese, after the original ones', () => {
+    expect(MOOD_KEYS.slice(-4)).toEqual(['adventure', 'platform', 'racing', 'speed']);
+    expect(['adventure', 'platform', 'racing', 'speed'].map((k) => MOODS[k as MoodKey].label)).toEqual([
+      'Aventura',
+      'Plataforma',
+      'Corrida',
+      'Velocidade',
+    ]);
+  });
+
+  it('never picks the 16-bit moods on Auto (only when chosen)', () => {
+    const seen = new Set<string>();
+    for (const hour of [3, 8, 15, 21]) {
+      for (let i = 0; i < 3000; i++) seen.add(chooseMood('auto', 'town', hour));
+    }
+    for (const mood of ['adventure', 'platform', 'racing', 'speed']) expect(seen.has(mood)).toBe(false);
+    expect(chooseMood('racing', 'town', 12)).toBe('racing');
+  });
+
+  it.each(['adventure', 'platform', 'racing', 'speed'] as const)(
+    'writes %s tunes with a name and a song code that plays them back',
+    (mood) => {
+      for (let seed = 1; seed <= 5; seed++) {
+        const song = makeSong(seed * 104729, mood, null);
+        expect(song.name.trim()).not.toBe('');
+        const parsed = parseSongCode(songCode(song));
+        expect(parsed).toEqual({ moodKey: mood, root: song.root, seed: song.seed });
+      }
+    },
+  );
 
   it('plays back the exact tune from its song code', () => {
     const song = makeSong(0xbeef42, 'night', 57); // a root reached through prevRoot
