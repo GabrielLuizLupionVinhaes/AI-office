@@ -27,9 +27,16 @@ type RestState = 'idle' | 'sleeping' | 'error' | 'closed';
 const INTERRUPTED = 'Interrompido pelo usuário.';
 const PROCESS_ENDED = 'O processo do agente terminou inesperadamente.';
 
+/** O estado da sessão vindo do SDK (`system/session_state_changed`), que o normalizador não repassa. */
+function sdkSessionState(msg: SDKMessage): string | null {
+  return msg.type === 'system' && msg.subtype === 'session_state_changed' ? msg.state : null;
+}
+
 /**
  * Uma sessão longa do SDK por agente. O processo só sobe no primeiro `send`, dorme após `idleTimeoutMs`
- * sem atividade e é retomado (`resume`) no envio seguinte.
+ * parado e é retomado (`resume`) no envio seguinte. A atividade começa num envio (ou num `running` do SDK
+ * com o agente parado) e só termina no `idle` do SDK: o CLI pode juntar mensagens da fila num turno só,
+ * então o número de `result` não diz quando ele parou.
  */
 export class Agent {
   readonly record: AgentRecord;
@@ -40,7 +47,8 @@ export class Agent {
   private readonly isRoot: boolean;
   private readonly broker: RequestBroker;
   private run: Run | null = null;
-  private turns = 0; // mensagens enviadas cujo turno ainda não terminou
+  private busy = false; // atividade em andamento
+  private lastTurnFailed = false; // o último `turn_end` desta atividade foi um erro (fora interrupção)
   private rest: RestState;
   private state: AgentState;
   private idleTimer: ReturnType<typeof setTimeout> | null = null;
@@ -70,23 +78,21 @@ export class Agent {
   }
 
   get activeTurn(): boolean {
-    return this.turns > 0;
+    return this.busy;
   }
 
   send(text: string): void {
     if (this.record.closed) throw new ServiceError('invalid_state', 'O agente foi fechado.');
     const run = this.run ?? this.start();
-    this.touch();
+    this.record.lastActivityAt = new Date().toISOString();
     this.log.append({ type: 'user_message', text, source: 'app' });
-    this.turns += 1;
-    this.rest = 'idle';
-    run.input.push(text); // com um turno em andamento, fica na fila do SDK
-    this.syncState();
+    run.input.push(text); // com uma atividade em andamento, fica na fila do SDK
+    this.beginActivity();
   }
 
   async interrupt(): Promise<void> {
     const run = this.run;
-    if (!run || !this.activeTurn) return;
+    if (!run || !this.busy) return;
     this.broker.cancelAll();
     this.log.append({ type: 'notice', level: 'info', code: 'interrupted', message: INTERRUPTED });
     await run.query.interrupt();
@@ -170,23 +176,40 @@ export class Agent {
   }
 
   private handle(msg: SDKMessage): void {
-    this.touch();
+    this.record.lastActivityAt = new Date().toISOString();
     for (const event of normalizeSdkMessage(msg)) {
-      // O estado vem dos envios, pedidos e fins de turno; o `running` do SDK repetiria o `working` do envio.
-      if (event.type === 'state') continue;
+      if (event.type === 'state') continue; // o estado do SDK é lido da mensagem crua, abaixo
       this.log.append(event);
       if (event.type === 'session') {
         this.record.sessionId = event.sessionId;
         this.record.resumeFrom = null;
         this.onChange(this);
       } else if (event.type === 'turn_end') {
-        this.turns = Math.max(0, this.turns - 1);
-        if (this.turns === 0) {
-          this.rest = event.isError && event.subtype !== 'error_during_execution' ? 'error' : 'idle';
-        }
-        this.syncState();
+        this.lastTurnFailed = event.isError && event.subtype !== 'error_during_execution';
       }
     }
+    const sdkState = sdkSessionState(msg);
+    // `running` com o agente parado: a sessão acordou sem envio (ex.: uma tarefa em segundo plano).
+    if (sdkState === 'running' && !this.busy) this.beginActivity();
+    else if (sdkState === 'idle' && this.busy && this.broker.pending().length === 0) this.endActivity();
+    if (!this.busy) this.armIdleTimer(); // parado, cada mensagem recomeça a contagem do sono
+  }
+
+  /** Começa uma atividade (se ainda não houver): `working`, sem contagem de sono. */
+  private beginActivity(): void {
+    if (!this.busy) {
+      this.busy = true;
+      this.lastTurnFailed = false;
+      this.clearIdleTimer();
+    }
+    this.syncState();
+  }
+
+  /** Fim da atividade (o SDK parou): `idle`, ou `error` se o último turno falhou sem ser interrompido. */
+  private endActivity(): void {
+    this.busy = false;
+    this.rest = this.lastTurnFailed ? 'error' : 'idle';
+    this.syncState();
   }
 
   /** Grava a configuração mesmo se a query viva recusar a troca: o próximo processo já sobe com ela. */
@@ -201,13 +224,13 @@ export class Agent {
 
   /**
    * Encerra o processo atual (se houver) e deixa o agente em `rest`; pedidos pendentes viram `cancelled`.
-   * Turnos e repouso mudam antes do cancelamento, para não registrar um `working` passageiro.
+   * Atividade e repouso mudam antes do cancelamento, para não registrar um `working` passageiro.
    */
   private stop(rest: RestState, notice?: AgentEvent): Run | null {
     const run = this.run;
     this.run = null;
     this.clearIdleTimer();
-    this.turns = 0;
+    this.busy = false;
     this.rest = rest;
     if (notice) this.log.append(notice);
     this.broker.cancelAll();
@@ -224,7 +247,7 @@ export class Agent {
     let next: AgentState = this.rest;
     if (this.rest !== 'closed') {
       if (this.broker.pending().length > 0) next = 'waiting';
-      else if (this.turns > 0) next = 'working';
+      else if (this.busy) next = 'working';
     }
     const changed = next !== this.state;
     if (changed) {
@@ -234,13 +257,12 @@ export class Agent {
     if (changed || notify) this.onChange(this);
   }
 
-  /** Atividade: atualiza `lastActivityAt` e reinicia a contagem do sono. */
-  private touch(): void {
-    this.record.lastActivityAt = new Date().toISOString();
+  /** (Re)começa a contagem do sono; só é chamada com o agente parado. */
+  private armIdleTimer(): void {
     this.clearIdleTimer();
     this.idleTimer = setTimeout(() => {
       this.idleTimer = null;
-      if (this.run && !this.activeTurn && this.broker.pending().length === 0) this.sleep();
+      if (this.run && !this.busy && this.broker.pending().length === 0) this.sleep();
     }, this.idleTimeoutMs);
     this.idleTimer.unref();
   }

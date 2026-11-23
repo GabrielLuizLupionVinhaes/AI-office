@@ -7,7 +7,7 @@ import { Agent, type AgentRecord } from '../src/agent.js';
 import { ServiceError } from '../src/errors.js';
 import { EventLog } from '../src/eventLog.js';
 import { createFakeSdk } from './helpers/fakeSdk.js';
-import { sdkResult, sdkStateChanged } from './helpers/sdkFixtures.js';
+import { sdkAssistant, sdkResult, sdkStateChanged } from './helpers/sdkFixtures.js';
 
 const IDLE_MS = 1_800_000;
 const CREATED = '2026-11-22T12:00:00.000Z';
@@ -52,6 +52,9 @@ async function until(condition: () => boolean, what: string): Promise<void> {
   }
   throw new Error(`não aconteceu: ${what}`);
 }
+
+/** Uma volta do laço de eventos: o que já foi emitido é processado. */
+const flush = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
 
 const stateIs = (agent: Agent, state: AgentState) => () => agent.summary.state === state;
 
@@ -111,6 +114,92 @@ describe('Agent', () => {
       'user_message', 'state:working', 'user_message', 'turn_end', 'turn_end', 'state:idle',
       'user_message', 'state:working', 'turn_end', 'state:idle',
     ]);
+  });
+
+  it('two sends answered by one merged turn end in idle when the SDK goes idle', async () => {
+    const { fake, agent, events, states } = setup();
+    let release!: () => void;
+    fake.onTurn(async (turn) => {
+      if (turn.text === 'um') {
+        turn.emit(sdkStateChanged('running'));
+        return; // 'dois' já está na fila: o CLI junta as duas mensagens num turno só
+      }
+      turn.emit(sdkAssistant('m1', 'claude-haiku-5-5', [{ type: 'text', text: 'respondi as duas' }]));
+      turn.emit(sdkResult('success', 'respondi as duas'));
+      await new Promise<void>((resolve) => {
+        release = resolve; // o SDK ainda não avisou `idle`
+      });
+    });
+
+    agent.send('um');
+    agent.send('dois');
+    await until(() => events().some((e) => e.type === 'turn_end'), 'resultado do turno');
+    expect(agent.summary.state).toBe('working'); // um `result` sozinho não encerra a atividade
+    expect(agent.activeTurn).toBe(true);
+
+    release();
+    await until(stateIs(agent, 'idle'), 'sessão parada');
+    expect(agent.activeTurn).toBe(false);
+    expect(events().flatMap((e) => (e.type === 'user_message' ? [e.text] : []))).toEqual(['um', 'dois']);
+    expect(events().filter((e) => e.type === 'turn_end')).toHaveLength(1);
+    expect(states()).toEqual(['working', 'idle']);
+  });
+
+  it('a running signal without a send moves an idle agent to working', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const { fake, agent, events, states } = setup();
+    agent.send('oi');
+    await until(stateIs(agent, 'idle'), 'fim do turno');
+    const query = fake.queries[0]!;
+
+    query.emit(sdkStateChanged('running')); // uma tarefa em segundo plano acorda a sessão, sem envio
+    query.emit(sdkStateChanged('running'));
+    await until(stateIs(agent, 'working'), 'sessão acordada');
+    expect(agent.activeTurn).toBe(true);
+    vi.advanceTimersByTime(IDLE_MS); // trabalhando, não dorme
+    expect(agent.summary.state).toBe('working');
+    expect(query.calls.close).toBe(0);
+
+    query.emit(sdkResult('success', 'tarefa concluída'));
+    query.emit(sdkStateChanged('idle'));
+    await until(stateIs(agent, 'idle'), 'fim da atividade');
+    expect(states()).toEqual(['working', 'idle', 'working', 'idle']); // um só `working` para os dois `running`
+    expect(events().filter((e) => e.type === 'user_message')).toHaveLength(1);
+  });
+
+  it('an SDK idle while a request is pending does not end the activity', async () => {
+    const { fake, agent, states } = setup();
+    fake.onTurn(async (turn) => {
+      await turn.ask('Bash', { command: 'ls' }, { requestId: 'r1' });
+      turn.emit(sdkResult('success'));
+    });
+    agent.send('oi');
+    await until(stateIs(agent, 'waiting'), 'pedido de permissão');
+
+    fake.queries[0]!.emit(sdkStateChanged('idle')); // fora de ordem: ainda há um pedido pendente
+    await flush();
+    expect(agent.activeTurn).toBe(true);
+    agent.respond('r1', { kind: 'allow', scope: 'once' });
+    expect(agent.summary.state).toBe('working');
+    await until(stateIs(agent, 'idle'), 'fim do turno');
+
+    expect(states()).toEqual(['working', 'waiting', 'working', 'idle']);
+  });
+
+  it('an earlier failed turn does not carry over to the next activity', async () => {
+    const { fake, agent, states } = setup();
+    fake.onTurn(async (turn) => {
+      turn.emit(sdkResult('error_max_turns'));
+    });
+    agent.send('falhe');
+    await until(stateIs(agent, 'error'), 'turno com erro');
+
+    const query = fake.queries[0]!;
+    query.emit(sdkStateChanged('running')); // a sessão acorda sozinha e para sem um novo `result`
+    query.emit(sdkStateChanged('idle'));
+    await until(stateIs(agent, 'idle'), 'atividade sem erro');
+
+    expect(states()).toEqual(['working', 'error', 'working', 'idle']);
   });
 
   it('a permission request moves to waiting and back to working after respond', async () => {

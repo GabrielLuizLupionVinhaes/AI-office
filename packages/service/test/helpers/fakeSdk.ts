@@ -10,7 +10,9 @@ import { sdkAssistant, sdkInit, sdkResult, sdkStateChanged, sdkTextDelta } from 
 // Cada query lê a fila de entrada como o CLI: um turno por mensagem do usuário, um de cada vez.
 // Na primeira mensagem de cada query emite sempre `sdkInit` (sessão nova, ou a de `options.resume`
 // quando não há `forkSession`). Depois roda o roteiro do turno: o de `onTurn`, se houver; senão o padrão
-// (`running`, dois deltas, `assistant` e `result` de sucesso).
+// (`running`, dois deltas, `assistant` e `result` de sucesso). Terminado o roteiro, se não houver outra
+// mensagem já na fila, emite `sdkStateChanged('idle')`, como o SDK depois do `result`. Assim um roteiro
+// que não emite `result` e devolve com outra mensagem na fila simula o CLI juntando as duas num turno só.
 
 export interface FakeTurn {
   text: string;
@@ -27,6 +29,8 @@ export interface FakeQuery extends Query {
   calls: { interrupt: number; setModel: string[]; setPermissionMode: string[]; close: number };
   /** Faz o iterador de mensagens lançar `error`, como numa queda do processo. */
   crash(error: Error): void;
+  /** Emite uma mensagem fora de um turno (ex.: a sessão acordada por uma tarefa em segundo plano). */
+  emit(msg: SDKMessage): void;
 }
 
 export type TurnHandler = (turn: FakeTurn) => Promise<void>;
@@ -53,6 +57,16 @@ interface Reader { resolve(result: IteratorResult<SDKMessage, void>): void; reje
 
 const page = <T>(items: T[], offset = 0, limit?: number): T[] =>
   items.slice(offset, limit === undefined ? undefined : offset + limit);
+
+/** Se a promessa já está resolvida, sem consumir o valor (a corrida usa a própria promessa, não uma derivada). */
+async function isSettled(promise: Promise<unknown>): Promise<boolean> {
+  const pending = {};
+  try {
+    return (await Promise.race([promise, pending])) !== pending;
+  } catch {
+    return true;
+  }
+}
 
 export function createFakeSdk(): FakeSdk {
   let handler: TurnHandler | null = null;
@@ -190,7 +204,7 @@ class FakeQueryImpl {
     return this.shared.fake.account;
   }
 
-  private emit(msg: SDKMessage): void {
+  emit(msg: SDKMessage): void {
     if (this.ended) return;
     const reader = this.readers.shift();
     if (reader) reader.resolve({ value: msg, done: false });
@@ -210,12 +224,18 @@ class FakeQueryImpl {
     const input = prompt[Symbol.asyncIterator]();
     let first = true;
     try {
-      for (let next = await input.next(); !next.done && !this.ended; next = await input.next()) {
+      let next = input.next();
+      for (;;) {
+        const item = await next;
+        if (item.done || this.ended) break;
         if (first) {
           first = false;
           this.emit(sdkInit(this.sessionIdForInit()));
         }
-        await this.runTurn(textOf(next.value));
+        await this.runTurn(textOf(item.value));
+        next = input.next();
+        // Sem outra mensagem já na fila, a sessão para (com mensagem na fila o CLI segue direto para ela).
+        if (!(await isSettled(next))) this.emit(sdkStateChanged('idle'));
       }
     } catch (error) {
       this.crash(error instanceof Error ? error : new Error(String(error)));
