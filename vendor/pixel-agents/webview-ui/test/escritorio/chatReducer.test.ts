@@ -187,6 +187,48 @@ describe('chatReducer', () => {
     expect(users(waiting).at(-1)!.queued).toBe(true);
   });
 
+  it('a crash or a service restart without turn_end closes the bubble; the next answer gets its own', () => {
+    // O CLI caiu no meio da resposta: aviso + `error`, sem turn_end. Uma mensagem enviada antes também saiu da fila.
+    const crashed = run([
+      live(1, userMsg('q1')),
+      live(2, { type: 'state', state: 'working' }),
+      live(3, delta('msg_1', 'parcial velho')),
+      live(4, userMsg('na fila')),
+      live(5, { type: 'notice', level: 'error', code: 'process_error', message: 'O processo terminou.' }),
+      live(6, { type: 'state', state: 'error' }),
+    ]);
+    expect(assistants(crashed)[0]!.streaming).toBe(false);
+    expect(users(crashed).map((u) => u.queued)).toEqual([false, false]);
+
+    const next = run(
+      [live(7, userMsg('q2')), live(8, { type: 'state', state: 'working' }), live(9, delta('msg_2', 'resposta nova'))],
+      crashed,
+    );
+    expect(kinds(next)).toEqual(['user', 'assistant', 'user', 'notice', 'user', 'assistant']);
+    expect(assistants(next).map((a) => [a.text, a.streaming])).toEqual([
+      ['parcial velho', false],
+      ['resposta nova', true],
+    ]);
+    expect(users(next).at(-1)).toMatchObject({ text: 'q2', queued: false });
+
+    // Reinício do serviço: aviso + `sleeping`. Também vale com o resumo (mais novo) à frente do evento de estado.
+    const restarted = run([
+      { type: 'summary', summary: summary({ state: 'sleeping', lastSeq: 5 }) },
+      live(1, userMsg('q1')),
+      live(2, { type: 'state', state: 'working' }),
+      live(3, delta('', 'meio')),
+      live(4, { type: 'notice', level: 'warn', code: 'service_restarted', message: 'O serviço foi reiniciado.' }),
+      live(5, { type: 'state', state: 'sleeping' }),
+      live(6, userMsg('q2')),
+      live(7, delta('', 'outra')),
+    ]);
+    expect(assistants(restarted).map((a) => [a.text, a.streaming])).toEqual([
+      ['meio', false],
+      ['outra', true],
+    ]);
+    expect(kinds(restarted)).toEqual(['user', 'assistant', 'notice', 'user', 'assistant']);
+  });
+
   it('history and live events merge without duplicates', () => {
     // Reabrir no meio de um turno: os eventos ao vivo chegam antes da primeira página do histórico.
     const before = run([

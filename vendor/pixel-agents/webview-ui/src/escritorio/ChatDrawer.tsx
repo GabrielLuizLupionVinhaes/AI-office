@@ -1,7 +1,7 @@
 // escritorio-ia: arquivo novo. A gaveta de chat (à direita, redimensionável como o TerminalDrawer) com o chat de um
 // agente remoto: cabeçalho (estado, modelo, modo, contexto, Parar), mensagens e a caixa de envio.
 import type { MouseEvent as ReactMouseEvent } from 'react';
-import { useCallback, useState } from 'react';
+import { Fragment, useCallback, useState } from 'react';
 
 import { Button } from '../components/ui/Button.js';
 import { PixelIcon } from '../components/ui/PixelIcon.js';
@@ -114,15 +114,18 @@ export function ChatDrawer({
               </Button>
             </div>
           )}
-          <MessageList
-            items={state.items}
-            firstSeq={state.firstSeq}
-            hasMoreHistory={state.hasMoreHistory}
-            loadError={chat.loadError}
-            onLoadOlder={chat.loadOlder}
-            onRespond={chat.respond}
-          />
-          <Composer offline={offline || agentKey === null} onSend={(text) => run(() => chat.send(text))} />
+          {/* Por agente (key): rascunho, texto devolvido por um envio que falhou e rolagem não passam ao próximo. */}
+          <Fragment key={keyId ?? ''}>
+            <MessageList
+              items={state.items}
+              firstSeq={state.firstSeq}
+              hasMoreHistory={state.hasMoreHistory}
+              loadError={chat.loadError}
+              onLoadOlder={chat.loadOlder}
+              onRespond={chat.respond}
+            />
+            <Composer offline={offline || agentKey === null} onSend={(text) => run(() => chat.send(text))} />
+          </Fragment>
         </div>
       </div>
     </div>

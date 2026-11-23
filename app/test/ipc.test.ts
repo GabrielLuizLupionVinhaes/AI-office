@@ -257,6 +257,7 @@ describe('ipc', () => {
     expect(broadcasts).toHaveLength(1);
 
     expect(await ipc.handle(IPC.roomsList, [])).toEqual({ ok: true, value: rooms });
+    attach('vps-a');
     expect(await ipc.handle(IPC.roomsRemove, ['r1'])).toEqual({ ok: true, value: undefined });
     expect(broadcasts.at(-1)).toEqual({ type: 'directoriesLoaded', directories: [] });
   });
@@ -312,6 +313,7 @@ describe('ipc', () => {
     rooms.push({ roomId: 'r1', hostAlias: 'vps-a', path: '/srv/api', name: 'API' });
     openAgents.set('r1', 2);
     const ipc = createIpc(deps());
+    attach('vps-a');
     expect(await ipc.handle(IPC.roomsAgentCounts, [])).toEqual({ ok: true, value: { r1: 2 } });
     expect(await ipc.handle(IPC.roomsRemove, ['r1']))
       .toEqual({ ok: false, error: { message: 'A sala tem agentes abertos: feche-os antes de remover.' } });
@@ -319,6 +321,20 @@ describe('ipc', () => {
     expect(broadcasts).toEqual([]);
     openAgents.set('r1', 0);
     expect((await ipc.handle(IPC.roomsRemove, ['r1'])).ok).toBe(true);
+    expect(rooms).toHaveLength(0);
+  });
+
+  it('removing a room needs its server connected (the open-agent count is unknown otherwise)', async () => {
+    rooms.push({ roomId: 'r1', hostAlias: 'vps-c', path: '/srv/web', name: 'Web' });
+    const ipc = createIpc(deps());
+    // Nenhum cliente do vps-c nesta execução: a contagem (0) não diz nada.
+    expect(await ipc.handle(IPC.roomsRemove, ['r1']))
+      .toEqual({ ok: false, error: { message: 'Conecte o servidor antes de remover a sala.' } });
+    expect(rooms).toHaveLength(1);
+    expect(broadcasts).toEqual([]);
+
+    attach('vps-c');
+    expect(await ipc.handle(IPC.roomsRemove, ['r1'])).toEqual({ ok: true, value: undefined });
     expect(rooms).toHaveLength(0);
   });
 

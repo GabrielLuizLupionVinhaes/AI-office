@@ -112,10 +112,13 @@ function Body({ item }: { item: ToolItem }) {
   }
 }
 
+/** Abrem já expandidos: o diff e o `+N −M` à vista. */
 const EDIT_TOOLS = new Set(['Edit', 'MultiEdit', 'Write']);
+/** O corpo destas não mostra a saída: um erro aparece abaixo dele (nas outras, ele já está na saída). */
+const NO_OUTPUT_TOOLS = new Set([...EDIT_TOOLS, 'Read', 'WebFetch', 'WebSearch', 'Task', 'Agent', 'TodoWrite']);
 
 export function ToolCard({ item }: { item: ToolItem }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(() => EDIT_TOOLS.has(item.name));
   const isError = item.result?.isError === true;
   return (
     <div
@@ -135,7 +138,7 @@ export function ToolCard({ item }: { item: ToolItem }) {
       {open && (
         <div className="flex flex-col gap-4 p-6 border-t border-border">
           <Body item={item} />
-          {isError && item.result && EDIT_TOOLS.has(item.name) && <Pre text={item.result.content} />}
+          {isError && NO_OUTPUT_TOOLS.has(item.name) && <Output item={item} />}
         </div>
       )}
     </div>

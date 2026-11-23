@@ -141,6 +141,81 @@ describe('RequestCard', () => {
     );
   });
 
+  it('question can be left unanswered', async () => {
+    const onRespond = vi.fn().mockResolvedValue(undefined);
+    const input = {
+      questions: [{ question: 'Qual cor?', header: 'Cor', multiSelect: false, options: [{ label: 'Azul', description: '' }] }],
+    };
+    render(<RequestCard item={item({ kind: 'question', toolName: 'AskUserQuestion', input })} onRespond={onRespond} />);
+    expect(enabled('Responder')).toBe(false);
+    click('Não responder');
+    await waitFor(() =>
+      expect(onRespond).toHaveBeenCalledWith('r1', { kind: 'deny', message: 'O usuário preferiu não responder.' }),
+    );
+  });
+
+  it('an unreadable question shows a note and can still be dismissed', async () => {
+    const onRespond = vi.fn().mockResolvedValue(undefined);
+    for (const input of [{}, { questions: 'qual?' }, { questions: [] }, { questions: [{ options: [] }] }]) {
+      const { unmount } = render(
+        <RequestCard item={item({ kind: 'question', toolName: 'AskUserQuestion', input })} onRespond={onRespond} />,
+      );
+      expect(screen.getByText('Não foi possível ler esta pergunta.')).toBeTruthy();
+      expect(screen.queryByRole('button', { name: 'Responder' })).toBeNull();
+      expect(enabled('Não responder')).toBe(true);
+      unmount();
+    }
+    render(<RequestCard item={item({ kind: 'question', toolName: 'AskUserQuestion', input: {} })} onRespond={onRespond} />);
+    click('Não responder');
+    await waitFor(() =>
+      expect(onRespond).toHaveBeenCalledWith('r1', { kind: 'deny', message: 'O usuário preferiu não responder.' }),
+    );
+  });
+
+  it('two open questions keep their own choices', () => {
+    const input = {
+      questions: [
+        {
+          question: 'Qual cor?',
+          header: 'Cor',
+          multiSelect: false,
+          options: [
+            { label: 'Azul', description: '' },
+            { label: 'Verde', description: '' },
+          ],
+        },
+      ],
+    };
+    const card = (requestId: string) => (
+      <RequestCard item={item({ kind: 'question', toolName: 'AskUserQuestion', requestId, input })} onRespond={vi.fn()} />
+    );
+    render(
+      <>
+        {card('r1')}
+        {card('r2')}
+      </>,
+    );
+    const [verde1] = screen.getAllByRole('radio', { name: 'Verde' }) as HTMLInputElement[];
+    const azul2 = (screen.getAllByRole('radio', { name: 'Azul' }) as HTMLInputElement[])[1]!;
+    fireEvent.click(verde1!);
+    fireEvent.click(azul2);
+    expect(verde1!.checked).toBe(true);
+    expect(azul2.checked).toBe(true);
+    // Cada cartão é um grupo próprio (o nome leva o id do pedido).
+    expect(verde1!.name).not.toBe(azul2.name);
+  });
+
+  it('hides the respond error once the request is resolved', async () => {
+    const onRespond = vi.fn().mockRejectedValue(new Error('Pedido não encontrado.'));
+    const { rerender } = render(<RequestCard item={item({ kind: 'permission' })} onRespond={onRespond} />);
+    click('Permitir');
+    await screen.findByText('Pedido não encontrado.');
+    rerender(<RequestCard item={item({ kind: 'permission' }, 'allowed')} onRespond={onRespond} />);
+    expect(screen.getByText('Permitido')).toBeTruthy();
+    expect(screen.queryByText('Pedido não encontrado.')).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
   it('plan approve sends the chosen mode; continue planning sends the feedback', async () => {
     const onRespond = vi.fn().mockResolvedValue(undefined);
     render(

@@ -182,6 +182,9 @@ export function createIpc(deps: IpcDeps): Ipc {
 
   function removeRoom(roomId: unknown): void {
     const id = text(roomId, 'Sala', MAX_ID);
+    // Sem o servidor conectado, os agentes dele não chegaram (welcome): a contagem abaixo não vale.
+    const room = deps.rooms.list().find((r) => r.roomId === id);
+    if (room && !deps.hosts.clientFor(room.hostAlias)) throw new Error('Conecte o servidor antes de remover a sala.');
     if (deps.bridge.openAgentsIn(id) > 0) throw new Error('A sala tem agentes abertos: feche-os antes de remover.');
     deps.rooms.remove(id);
     announceRooms();

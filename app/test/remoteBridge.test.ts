@@ -592,6 +592,24 @@ describe('RemoteBridge', () => {
     expect(a.requests).toHaveLength(2);
   });
 
+  it('a launch whose response times out still opens the chat when the agent arrives', async () => {
+    const t = setup();
+    const room = t.rooms.add({ hostAlias: 'vps-a', path: '/home/app-x', name: 'App X' });
+    const a = t.connect('vps-a');
+    a.welcome([]);
+    a.respond = (req) => {
+      if (req.type === 'agent.create') throw Object.assign(new Error('O serviço não respondeu a tempo.'), { code: 'timeout' });
+      return {};
+    };
+    await expect(t.bridge.launch(`room://${room.roomId}`, 2)).rejects.toThrow('O serviço não respondeu a tempo.');
+    expect(t.launched).toEqual([]);
+
+    a.agent(summary('a4', { name: 'App X #1' }));
+    const id = t.idOf('vps-a', 'a4');
+    expect(t.store.get(id)).toMatchObject({ palette: 2, directoryName: 'App X' });
+    expect(t.launched).toEqual([[{ hostAlias: 'vps-a', agentId: 'a4' }, id]]);
+  });
+
   it('palette and seat survive a restart through agents-ui.json', () => {
     const dir = freshDir();
     const names = ['a1', 'a2', 'a3'];

@@ -344,6 +344,79 @@ describe('ChatDrawer', () => {
     expect(composer().value).toBe('importante');
   });
 
+  describe('switching agents with the drawer open', () => {
+    const KEY_B: AgentKey = { hostAlias: 'vps', agentId: 'b2' };
+    const drawerFor = (agentKey: AgentKey) => (
+      <ChatDrawer
+        title={agentKey.agentId}
+        room="vps · /srv/app"
+        offline={false}
+        agentKey={agentKey}
+        isOpen
+        widthPx={480}
+        onResizeStart={() => {}}
+        onClose={() => {}}
+      />
+    );
+
+    afterEach(() => vi.restoreAllMocks());
+
+    it('starts the new agent with an empty box', async () => {
+      const fake = fakeApi();
+      window.escritorio = fake.api;
+      const { rerender } = render(drawerFor(KEY));
+      await waitFor(() => expect(fake.calls('agent.history')).toHaveLength(1));
+      fireEvent.change(composer(), { target: { value: 'rascunho para A' } });
+
+      rerender(drawerFor(KEY_B));
+      expect(composer().value).toBe('');
+      // Enter no B não manda o rascunho do A para ninguém.
+      fireEvent.keyDown(composer(), { key: 'Enter' });
+      expect(fake.calls('agent.send')).toHaveLength(0);
+    });
+
+    it('a failed send to the previous agent never fills the new box', async () => {
+      let rejectSend!: (e: Error) => void;
+      const fake = fakeApi({
+        commands: (_key, req) =>
+          req.type === 'agent.send' ? new Promise((_, reject) => (rejectSend = reject)) : {},
+      });
+      window.escritorio = fake.api;
+      const { rerender } = render(drawerFor(KEY));
+      fireEvent.change(composer(), { target: { value: 'para A' } });
+      fireEvent.keyDown(composer(), { key: 'Enter' });
+      await waitFor(() => expect(fake.calls('agent.send')).toEqual([{ type: 'agent.send', agentId: 'a1', text: 'para A' }]));
+
+      rerender(drawerFor(KEY_B));
+      await act(async () => rejectSend(new Error('vps: servidor não conectado.')));
+      expect(composer().value).toBe('');
+      expect(screen.queryByRole('alert')).toBeNull();
+    });
+
+    it('opens the new agent scrolled to the end', async () => {
+      // Sem layout no happy-dom: a lista tem 1000 px de conteúdo e 200 px visíveis.
+      vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(1000);
+      vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(200);
+      const fake = fakeApi({
+        summary: summary({ lastSeq: 2 }),
+        pages: { null: { events: [env(1, userMsg('um')), env(2, userMsg('dois'))], hasMore: false } },
+      });
+      window.escritorio = fake.api;
+      const { rerender } = render(drawerFor(KEY));
+      await waitFor(() => expect(screen.getByText('dois')).toBeTruthy());
+
+      // O usuário rolou para o meio da conversa do A.
+      const listA = screen.getByRole('log', { name: 'Mensagens' });
+      listA.scrollTop = 300;
+      fireEvent.scroll(listA);
+
+      rerender(drawerFor(KEY_B));
+      await waitFor(() => expect(fake.calls('agent.history')).toHaveLength(2));
+      await waitFor(() => expect(screen.getByText('dois')).toBeTruthy());
+      expect(screen.getByRole('log', { name: 'Mensagens' }).scrollTop).toBe(1000);
+    });
+  });
+
   it('loads older history at the top', async () => {
     const fake = fakeApi({
       summary: summary({ lastSeq: 201 }),

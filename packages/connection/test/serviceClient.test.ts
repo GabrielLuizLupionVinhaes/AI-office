@@ -226,6 +226,35 @@ describe("ServiceClient", () => {
     expect((error as ServiceRequestError).code).toBe("timeout");
   });
 
+  it("a request can wait longer than the default timeout", async () => {
+    // Responde a cada pedido depois de 150 ms; o padrão do cliente é 50 ms.
+    const wss = new WebSocketServer({ host: "127.0.0.1", port: 0 });
+    fakes.push(wss);
+    await new Promise<void>((r) => wss.once("listening", () => r()));
+    wss.on("connection", (ws: WebSocket) => {
+      ws.on("message", (data) => {
+        const msg = JSON.parse(String(data)) as { type: string; id?: string };
+        if (msg.type === "hello") {
+          ws.send(JSON.stringify({ type: "welcome", protocolVersion: PROTOCOL_VERSION, serviceVersion: "t", agents: [] }));
+        } else if (msg.type === "request") {
+          setTimeout(() => ws.send(JSON.stringify({ type: "response", id: msg.id, ok: true, result: { slow: true } })), 150);
+        }
+      });
+    });
+    const url = `ws://127.0.0.1:${(wss.address() as { port: number }).port}`;
+    const client = newClient(url, "t", new Map(), 50);
+    await client.connect();
+
+    // Sem opção: o padrão vale.
+    await expect(client.request({ type: "agent.list" })).rejects.toMatchObject({ code: "timeout" });
+    // Com um prazo próprio maior: a resposta chega.
+    expect(await client.request({ type: "agent.list" }, { timeoutMs: 2_000 })).toEqual({ slow: true });
+    // E um prazo próprio menor que a resposta também expira.
+    const short = await client.request({ type: "agent.list" }, { timeoutMs: 20 }).catch((e: unknown) => e);
+    expect(short).toBeInstanceOf(ServiceRequestError);
+    expect((short as ServiceRequestError).code).toBe("timeout");
+  });
+
   it("isolates a throwing listener", async () => {
     const url = await fakeServer((send) => {
       send({ type: "event", envelope: envelope("a", 1) });

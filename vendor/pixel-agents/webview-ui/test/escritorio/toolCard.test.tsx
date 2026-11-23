@@ -29,7 +29,8 @@ describe('ToolCard', () => {
       />,
     );
     expect(screen.getByText('Editando a.ts')).toBeTruthy();
-    open();
+    // Aberto desde o início: o diff e as contagens aparecem sem clicar.
+    expect(screen.getByRole('button', { expanded: true })).toBeTruthy();
     expect(screen.getByText('+3 −2')).toBeTruthy();
     expect(container.querySelectorAll('[data-diff="add"]').length).toBe(3);
     expect(container.querySelectorAll('[data-diff="del"]').length).toBe(2);
@@ -40,7 +41,6 @@ describe('ToolCard', () => {
     const { container } = render(
       <ToolCard item={tool({ name: 'Write', input: { file_path: '/p/n.txt', content: 'a\nb' } })} />,
     );
-    open();
     expect(screen.getByText('+2 −0')).toBeTruthy();
     expect(container.querySelectorAll('[data-diff="del"]').length).toBe(0);
   });
@@ -85,6 +85,51 @@ describe('ToolCard', () => {
     expect(container.firstElementChild?.getAttribute('data-error')).toBe('true');
     open();
     expect(screen.getByText('deu ruim')).toBeTruthy();
+  });
+
+  it('edit cards start open; the others start closed and toggle', () => {
+    render(
+      <ToolCard
+        item={tool({
+          name: 'MultiEdit',
+          input: { file_path: '/p/m.ts', edits: [{ old_string: 'a', new_string: 'b' }] },
+        })}
+      />,
+    );
+    expect(screen.getByText('+1 −1')).toBeTruthy();
+    cleanup();
+
+    render(<ToolCard item={tool({ name: 'Bash', input: { command: 'ls' }, result: { isError: false, content: 'saida' } })} />);
+    expect(screen.queryByText('saida')).toBeNull();
+    open();
+    expect(screen.getByText('saida')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { expanded: true }));
+    expect(screen.queryByText('saida')).toBeNull();
+  });
+
+  it('shows the error text for every tool', () => {
+    const cases: Array<[string, unknown]> = [
+      ['Read', { file_path: '/p/a.ts' }],
+      ['WebFetch', { url: 'https://example.com' }],
+      ['WebSearch', { query: 'vitest' }],
+      ['Task', { description: 'revisar' }],
+      ['Agent', { description: 'revisar' }],
+      ['TodoWrite', { todos: [] }],
+      ['Edit', { file_path: '/p/a.ts', old_string: 'a', new_string: 'b' }],
+      ['Bash', { command: 'x' }],
+      ['Grep', { pattern: 'x' }],
+      ['Coisa', { a: 1 }],
+    ];
+    for (const [name, input] of cases) {
+      const { container, unmount } = render(
+        <ToolCard item={tool({ name, input, result: { isError: true, content: `falhou: ${name}` } })} />,
+      );
+      expect(container.firstElementChild?.getAttribute('data-error'), name).toBe('true');
+      if (screen.queryByRole('button', { expanded: false })) open();
+      // Uma vez só: a saída do corpo e o texto do erro não se repetem.
+      expect(screen.getAllByText(`falhou: ${name}`), name).toHaveLength(1);
+      unmount();
+    }
   });
 
   it('shows a running indicator until there is a result', () => {

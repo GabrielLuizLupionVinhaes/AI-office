@@ -195,11 +195,22 @@ function applyAssistant(w: Work, seq: number, ev: AssistantMessage): void {
   }
 }
 
+/** Fecha a resposta em andamento e tira as mensagens da fila (fim de turno ou de atividade). */
+function closeActivity(w: Work): void {
+  for (let i = 0; i < w.items.length; i++) {
+    const it = w.items[i]!;
+    if (it.kind === 'assistant' && it.streaming) w.items[i] = { ...it, streaming: false };
+    else if (it.kind === 'user' && it.queued) w.items[i] = { ...it, queued: false };
+  }
+}
+
 /** Aplica um evento. Eventos de cabeçalho com `seq` até `headerFloor` são mais antigos que o resumo: não valem. */
 function applyEvent(w: Work, envelope: EventEnvelope, headerFloor: number): void {
   const { seq, event: ev } = envelope;
   switch (ev.type) {
     case 'state':
+      // Parado sem `turn_end` (o CLI caiu, o serviço reiniciou): a resposta acabou ali, valha ou não o cabeçalho.
+      if (ev.state !== 'working' && ev.state !== 'waiting') closeActivity(w);
       if (seq > headerFloor) w.state = ev.state;
       return;
     case 'settings':
@@ -255,11 +266,7 @@ function applyEvent(w: Work, envelope: EventEnvelope, headerFloor: number): void
       return;
     }
     case 'turn_end':
-      for (let i = 0; i < w.items.length; i++) {
-        const it = w.items[i]!;
-        if (it.kind === 'assistant' && it.streaming) w.items[i] = { ...it, streaming: false };
-        else if (it.kind === 'user' && it.queued) w.items[i] = { ...it, queued: false };
-      }
+      closeActivity(w);
       w.items.push({
         kind: 'turn',
         seq,

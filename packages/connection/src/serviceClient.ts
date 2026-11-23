@@ -115,7 +115,8 @@ export class ServiceClient {
     });
   }
 
-  request<T = unknown>(request: ClientRequest): Promise<T> {
+  /** `opts.timeoutMs`: o prazo só deste pedido (ex.: um `agent.create` que importa uma conversa grande). */
+  request<T = unknown>(request: ClientRequest, opts?: { timeoutMs?: number }): Promise<T> {
     const socket = this.socket;
     if (!socket || socket.readyState !== WebSocket.OPEN || !this.welcomed) {
       return Promise.reject(new ServiceRequestError("disconnected", "Sem conexão com o serviço."));
@@ -125,7 +126,7 @@ export class ServiceClient {
       const timer = setTimeout(() => {
         this.pending.delete(id);
         reject(new ServiceRequestError("timeout", "O serviço não respondeu a tempo."));
-      }, this.requestTimeoutMs);
+      }, opts?.timeoutMs ?? this.requestTimeoutMs);
       this.pending.set(id, { resolve: resolve as (v: unknown) => void, reject, timer });
       const message: ClientMessage = { type: "request", id, request };
       try {

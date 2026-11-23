@@ -22,6 +22,8 @@ const OUTCOME_LABEL: Record<RequestOutcome, string> = {
 
 const DEFAULT_DENY = 'Negado pelo usuário';
 const DEFAULT_REPLAN = 'Continue planejando.';
+const NO_ANSWER: Decision = { kind: 'deny', message: 'O usuário preferiu não responder.' };
+const UNREADABLE_QUESTION = 'Não foi possível ler esta pergunta.';
 
 const asObj = (v: unknown): Obj => (v !== null && typeof v === 'object' ? (v as Obj) : {});
 const str = (v: unknown): string => (typeof v === 'string' ? v : '');
@@ -33,13 +35,15 @@ interface Question {
   options: string[];
 }
 
+/** As perguntas do pedido; nenhuma se alguma não der para ler (sem o texto, a resposta não teria chave). */
 function questionsOf(input: Obj): Question[] {
   const list = Array.isArray(input.questions) ? input.questions : [];
-  return list.map((q) => {
+  const questions = list.map((q) => {
     const o = asObj(q);
     const options = Array.isArray(o.options) ? o.options.map((opt) => str(asObj(opt).label)).filter(Boolean) : [];
     return { question: str(o.question), header: str(o.header), multiSelect: o.multiSelect === true, options };
   });
+  return questions.every((q) => q.question !== '') ? questions : [];
 }
 
 const btn =
@@ -70,13 +74,19 @@ function Preview({ request }: { request: PendingRequest }) {
 }
 
 function QuestionForm({
+  requestId,
   questions,
   disabled,
   onSubmit,
+  onSkip,
 }: {
+  /** Nos nomes dos grupos de opções: duas perguntas abertas não dividem o mesmo grupo. */
+  requestId: string;
   questions: Question[];
   disabled: boolean;
   onSubmit: (answers: Record<string, string>) => void;
+  /** `Não responder`: o agente segue sem a resposta (também para uma pergunta que não deu para ler). */
+  onSkip: () => void;
 }) {
   // Por pergunta: as opções marcadas (uma só nas de escolha única) e o texto livre.
   const [picked, setPicked] = useState<string[][]>(() => questions.map(() => []));
@@ -93,6 +103,7 @@ function QuestionForm({
 
   return (
     <div className="flex flex-col gap-6">
+      {questions.length === 0 && <div className="text-sm text-text-muted">{UNREADABLE_QUESTION}</div>}
       {questions.map((q, i) => (
         <fieldset key={i} className="m-0 p-0 border-0 flex flex-col gap-3" disabled={disabled}>
           <legend className="p-0 text-sm">
@@ -105,7 +116,7 @@ function QuestionForm({
               <label key={label} className="flex items-center gap-6 text-sm cursor-pointer">
                 <input
                   type={q.multiSelect ? 'checkbox' : 'radio'}
-                  name={`q${i}`}
+                  name={`${requestId}:q${i}`}
                   checked={checked}
                   onChange={() => {
                     if (q.multiSelect) {
@@ -133,14 +144,19 @@ function QuestionForm({
           />
         </fieldset>
       ))}
-      <div>
-        <button
-          type="button"
-          className={btnPrimary}
-          disabled={disabled || !complete}
-          onClick={() => onSubmit(Object.fromEntries(questions.map((q, i) => [q.question, answerOf(i)])))}
-        >
-          Responder
+      <div className="flex flex-wrap gap-4">
+        {questions.length > 0 && (
+          <button
+            type="button"
+            className={btnPrimary}
+            disabled={disabled || !complete}
+            onClick={() => onSubmit(Object.fromEntries(questions.map((q, i) => [q.question, answerOf(i)])))}
+          >
+            Responder
+          </button>
+        )}
+        <button type="button" className={btn} disabled={disabled} onClick={onSkip}>
+          Não responder
         </button>
       </div>
     </div>
@@ -231,9 +247,11 @@ export function RequestCard({
         )}
         {!resolved && request.kind === 'question' && (
           <QuestionForm
+            requestId={request.requestId}
             questions={questionsOf(input)}
             disabled={busy}
             onSubmit={(answers) => void send({ kind: 'answer', answers })}
+            onSkip={() => void send(NO_ANSWER)}
           />
         )}
         {!resolved && request.kind === 'plan' && (
@@ -270,7 +288,7 @@ export function RequestCard({
             </div>
           </>
         )}
-        {error !== null && (
+        {error !== null && !resolved && (
           <div role="alert" className="text-sm text-danger">
             {error}
           </div>

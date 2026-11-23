@@ -67,12 +67,26 @@ interface Tracked {
 
 interface HostLink { client: ServiceClient | null; unsubscribe: Array<() => void>; offline: boolean }
 
-interface Launch { room: Room; palette: number | undefined }
+interface Launch {
+  room: Room;
+  palette: number | undefined;
+  /** A conversa importada (`agent.create` com `resume`); null num agente novo. */
+  sessionId: string | null;
+  /** O agente criado por este lançamento, quando o resumo dele chega antes da resposta. */
+  agent: Tracked | null;
+  /** A resposta do `agent.create` não veio a tempo: o lançamento fica, e o resumo do agente abre o chat. */
+  timedOut: boolean;
+}
 
 const keyOfStrings = (hostAlias: string, agentId: string) => `${hostAlias}/${agentId}`;
 const MAX_IMPORT_NAME = 40;
 const IMPORT_FALLBACK_NAME = 'Conversa importada';
+/** O `agent.create` com `resume` lê a conversa inteira no servidor (há históricos de centenas de MB). */
+export const IMPORT_TIMEOUT_MS = 180_000;
+const STILL_IMPORTING = 'Ainda importando a conversa no servidor…';
+const ALREADY_IMPORTING = 'Esta conversa já está sendo importada.';
 const launchKey = (hostAlias: string, name: string) => `${hostAlias}\n${name}`;
+const isTimeout = (error: unknown) => (error as { code?: unknown } | null)?.code === 'timeout';
 
 /**
  * Serviço → escritório: transforma os agentes e eventos de cada servidor (via `ServiceClient`) em personagens do
@@ -151,6 +165,11 @@ export class RemoteBridge {
     const link = this.hosts.get(hostAlias);
     if (!link || link.offline) return;
     link.offline = true;
+    // A resposta ou o resumo de um lançamento que passou do prazo vinham por esta conexão: ele é esquecido (se o
+    // agente foi criado, o próximo welcome o traz como qualquer outro), e importar a conversa volta a ser possível.
+    for (const [key, launch] of [...this.launching]) {
+      if (launch.timedOut && launch.room.hostAlias === hostAlias) this.launching.delete(key);
+    }
     for (const t of this.agents.values()) {
       if (t.key.hostAlias !== hostAlias) continue;
       const agent = this.store.get(t.officeId);
@@ -177,10 +196,14 @@ export class RemoteBridge {
 
   /**
    * Conversa antiga do servidor (`sessions.list`) num agente novo da sala: `agent.create` com `resume` (cópia ou
-   * continuação), nome igual ao título (até 40 caracteres), personagem novo; depois o app abre o chat dele.
+   * continuação), nome igual ao título (até 40 caracteres), personagem novo; depois o app abre o chat dele. A mesma
+   * conversa ainda sendo importada na mesma sala é recusada (repetir duplicaria o agente e a leitura no servidor).
    */
   async importSession(roomId: string, input: { sessionId: string; fork: boolean; title: string }): Promise<void> {
     const { room, client } = this.roomAndClient(roomId);
+    for (const launch of this.launching.values()) {
+      if (launch.room.roomId === room.roomId && launch.sessionId === input.sessionId) throw new Error(ALREADY_IMPORTING);
+    }
     const name = [...input.title.trim()].slice(0, MAX_IMPORT_NAME).join('').trim() || IMPORT_FALLBACK_NAME;
     await this.createAgent(room, client, name, undefined, { sessionId: input.sessionId, fork: input.fork });
   }
@@ -200,24 +223,47 @@ export class RemoteBridge {
     return { room, client };
   }
 
+  /**
+   * Sem resposta a tempo, o serviço pode ainda estar criando o agente (ex.: lendo uma conversa grande): o lançamento
+   * não é descartado, e o resumo do agente, quando chegar, abre o chat dele (`upsert`). A importação avisa que segue.
+   */
   private async createAgent(
     room: Room, client: ServiceClient, name: string, palette: number | undefined,
     resume?: { sessionId: string; fork: boolean },
   ): Promise<void> {
-    const launch: Launch = { room, palette };
+    const launch: Launch = { room, palette, sessionId: resume?.sessionId ?? null, agent: null, timedOut: false };
     const pending = launchKey(room.hostAlias, name);
     this.launching.set(pending, launch);
-    let created: AgentSummary;
+    const settle = () => {
+      if (this.launching.get(pending) === launch) this.launching.delete(pending);
+    };
+    let created: AgentSummary | null = null;
+    let arrived: Tracked | null = null;
     try {
-      created = await client.request<AgentSummary>({
-        type: 'agent.create', name, cwd: room.path, model: 'default', permissionMode: 'default',
-        ...(resume ? { resume } : {}),
-      });
-    } finally {
-      this.launching.delete(pending);
+      created = await client.request<AgentSummary>(
+        {
+          type: 'agent.create', name, cwd: room.path, model: 'default', permissionMode: 'default',
+          ...(resume ? { resume } : {}),
+        },
+        resume ? { timeoutMs: IMPORT_TIMEOUT_MS } : undefined,
+      );
+    } catch (error) {
+      if (!isTimeout(error)) {
+        settle();
+        throw error;
+      }
+      if (!launch.agent) {
+        launch.timedOut = true;
+        throw resume ? new Error(STILL_IMPORTING) : error;
+      }
+      arrived = launch.agent; // o resumo do agente já tinha chegado: só a resposta se perdeu
     }
-    if (!created || typeof created.agentId !== 'string') throw new Error('O serviço não devolveu o agente criado.');
-    const t = this.upsert(room.hostAlias, created, { launch, reconcile: false });
+    settle();
+    let t = arrived;
+    if (!t) {
+      if (!created || typeof created.agentId !== 'string') throw new Error('O serviço não devolveu o agente criado.');
+      t = this.upsert(room.hostAlias, created, { launch, reconcile: false });
+    }
     this.onAgentLaunched?.({ ...t.key }, t.officeId);
   }
 
@@ -373,8 +419,18 @@ export class RemoteBridge {
   private upsert(hostAlias: string, summary: AgentSummary, opts: { launch?: Launch; reconcile: boolean }): Tracked {
     const existing = this.agents.get(keyOfStrings(hostAlias, summary.agentId));
     if (!existing) {
-      const t = this.create(hostAlias, summary, opts.launch ?? this.launching.get(launchKey(hostAlias, summary.name)));
+      const pendingKey = launchKey(hostAlias, summary.name);
+      const pending = opts.launch ? undefined : this.launching.get(pendingKey);
+      const t = this.create(hostAlias, summary, opts.launch ?? pending);
       this.reconcile(t, summary);
+      if (pending) {
+        pending.agent = t;
+        // A resposta do agent.create não veio a tempo (createAgent já desistiu): é aqui que o chat abre.
+        if (pending.timedOut) {
+          this.launching.delete(pendingKey);
+          this.onAgentLaunched?.({ ...t.key }, t.officeId);
+        }
+      }
       return t;
     }
     existing.name = summary.name;
