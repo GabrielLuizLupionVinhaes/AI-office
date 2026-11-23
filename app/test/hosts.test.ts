@@ -1,0 +1,262 @@
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+
+import type { HostConnection, HostStatus, ServiceBundle, ServiceClient } from '@escritorio-ia/connection';
+import { resolveAppPaths, type AppPaths } from '../src/main/paths.js';
+import type { RemoteBridge } from '../src/main/remoteBridge.js';
+import { RoomStore } from '../src/main/rooms.js';
+import { HostManager } from '../src/main/hosts.js';
+
+const idle: HostStatus = { state: 'idle', message: null, deferredUpdate: false, serviceVersion: null };
+
+/** Stands in for HostConnection: the test drives its status and clients; no ssh is ever spawned. */
+class FakeConnection {
+  status: HostStatus = { ...idle };
+  client: unknown = null;
+  readonly connectCalls: Array<{ value: string; remember: boolean } | undefined> = [];
+  disconnectCalls = 0;
+  connectImpl: () => Promise<void> = async () => {};
+  disconnectImpl: () => Promise<void> = async () => {};
+  private readonly statusListeners = new Set<(s: HostStatus) => void>();
+  private readonly clientListeners = new Set<(c: ServiceClient) => void>();
+
+  onStatus(fn: (s: HostStatus) => void): () => void {
+    this.statusListeners.add(fn);
+    return () => { this.statusListeners.delete(fn); };
+  }
+  onClient(fn: (c: ServiceClient) => void): () => void {
+    this.clientListeners.add(fn);
+    return () => { this.clientListeners.delete(fn); };
+  }
+  async connect(password?: { value: string; remember: boolean }): Promise<void> {
+    this.connectCalls.push(password);
+    await this.connectImpl();
+  }
+  async disconnect(): Promise<void> {
+    this.disconnectCalls++;
+    await this.disconnectImpl();
+  }
+  setState(state: HostStatus['state'], message: string | null = null): void {
+    this.status = { ...this.status, state, message };
+    for (const fn of [...this.statusListeners]) fn(this.status);
+  }
+  newClient(): ServiceClient {
+    const client = { id: Math.random() } as unknown as ServiceClient;
+    this.client = client;
+    for (const fn of [...this.clientListeners]) fn(client);
+    return client;
+  }
+}
+
+describe('HostManager', () => {
+  let tmp: string;
+  let paths: AppPaths;
+  let rooms: RoomStore;
+  let attached: Array<[string, unknown]>;
+  let offline: string[];
+  let connections: Map<string, FakeConnection>;
+  const bundle: ServiceBundle = { tarGzPath: 'x.tar.gz', version: '1.0.0' };
+  const cipher = {
+    isAvailable: () => true,
+    encrypt: (s: string) => Buffer.from(s, 'utf-8'),
+    decrypt: (b: Buffer) => b.toString('utf-8'),
+  };
+
+  function bridge(): RemoteBridge {
+    return {
+      attachHost: (alias: string, client: unknown) => { attached.push([alias, client]); },
+      hostOffline: (alias: string) => { offline.push(alias); },
+    } as unknown as RemoteBridge;
+  }
+
+  function make(overrides: { nodeExe?: string; connectImpl?: (host: string) => () => Promise<void> } = {}): HostManager {
+    return new HostManager({
+      paths, bridge: bridge(), rooms, bundle, cipher,
+      nodeExe: overrides.nodeExe ?? 'C:\\node\\node.exe', runAsNode: false,
+      createConnection: (host) => {
+        const fake = new FakeConnection();
+        if (overrides.connectImpl) fake.connectImpl = overrides.connectImpl(host);
+        connections.set(host, fake);
+        return fake as unknown as HostConnection;
+      },
+    });
+  }
+
+  beforeEach(() => {
+    tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'escritorio-hosts-'));
+    paths = {
+      ...resolveAppPaths({ APPDATA: path.join(tmp, 'roaming'), LOCALAPPDATA: path.join(tmp, 'local') }, tmp),
+      sshConfigFile: path.join(tmp, 'ssh_config'),
+    };
+    fs.writeFileSync(paths.sshConfigFile, [
+      'Host vps-a', '  HostName 10.0.0.1', '  User root', '',
+      'Host vps-b', '  HostName 10.0.0.2', '',
+      'Host vps-c', '  HostName 10.0.0.3', '  User dev', '',
+    ].join('\n'));
+    rooms = new RoomStore(paths.roomsFile);
+    attached = [];
+    offline = [];
+    connections = new Map();
+  });
+
+  afterEach(() => {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  });
+
+  it('lists ssh config hosts and marks the ones with rooms', () => {
+    rooms.add({ hostAlias: 'vps-b', path: '/srv/api', name: 'API' });
+    const hosts = make().list();
+    expect(hosts.map((h) => h.alias)).toEqual(['vps-a', 'vps-b', 'vps-c']);
+    expect(hosts[0]).toEqual({
+      alias: 'vps-a', hostName: '10.0.0.1', user: 'root', status: idle, inUse: false, rememberedPassword: false,
+    });
+    expect(hosts.map((h) => h.inUse)).toEqual([false, true, false]);
+    expect(hosts[1]!.user).toBeNull();
+  });
+
+  it('connect wires the client into the bridge and goes offline on drop', async () => {
+    const manager = make();
+    await manager.connect('vps-a');
+    const conn = connections.get('vps-a')!;
+    const client = conn.newClient();
+    expect(attached).toEqual([['vps-a', client]]);
+    conn.setState('connected');
+    expect(manager.clientFor('vps-a')).toBe(client);
+    expect(manager.clientFor('vps-b')).toBeNull();
+
+    expect(offline).toEqual([]);
+    conn.setState('reconnecting');
+    conn.setState('reconnecting', 'again'); // still offline: one call per transition
+    conn.setState('connecting');
+    expect(offline).toEqual(['vps-a']);
+    conn.newClient();
+    conn.setState('connected');
+    conn.setState('error');
+    expect(offline).toEqual(['vps-a', 'vps-a']);
+  });
+
+  it('connect forwards the password and never exposes it', async () => {
+    const manager = make();
+    const seen: string[] = [];
+    manager.onChange((hosts) => seen.push(JSON.stringify(hosts)));
+    await manager.connect('vps-a', { value: 'segredo-123', remember: false });
+    expect(connections.get('vps-a')!.connectCalls).toEqual([{ value: 'segredo-123', remember: false }]);
+    connections.get('vps-a')!.setState('connecting');
+    expect(seen.length).toBeGreaterThan(0);
+    expect(seen.join('') + JSON.stringify(manager.list())).not.toContain('segredo-123');
+    const stored = fs.existsSync(paths.hostsFile) ? fs.readFileSync(paths.hostsFile, 'utf-8') : '';
+    expect(stored).not.toContain('segredo-123');
+  });
+
+  it('autoConnect only connects hosts with rooms and a known password', async () => {
+    rooms.add({ hostAlias: 'vps-a', path: '/a', name: 'A' });
+    rooms.add({ hostAlias: 'vps-b', path: '/b', name: 'B' });
+    // vps-c has no room: never connected. vps-a and vps-b never needed a password (key based): connected.
+    const manager = make();
+    await manager.autoConnect();
+    expect([...connections.keys()].sort()).toEqual(['vps-a', 'vps-b']);
+    expect(connections.get('vps-a')!.connectCalls).toEqual([undefined]);
+  });
+
+  it('auth_required is exposed so the UI can ask again', async () => {
+    const manager = make();
+    const changes: Array<Array<{ alias: string; state: string }>> = [];
+    manager.onChange((hosts) => changes.push(hosts.map((h) => ({ alias: h.alias, state: h.status.state }))));
+    await manager.connect('vps-a');
+    const conn = connections.get('vps-a')!;
+    conn.setState('auth_required', 'Senha recusada pelo servidor. Digite a senha novamente.');
+    const view = manager.list()[0]!;
+    expect(view.status.state).toBe('auth_required');
+    expect(view.status.message).toMatch(/Senha recusada/);
+    expect(changes.at(-1)![0]).toEqual({ alias: 'vps-a', state: 'auth_required' });
+  });
+
+  it('shutdown disconnects everything', async () => {
+    const manager = make();
+    await manager.connect('vps-a');
+    await manager.connect('vps-b');
+    let finished = 0;
+    connections.get('vps-a')!.disconnectImpl = async () => { await new Promise((r) => setTimeout(r, 20)); finished++; };
+    connections.get('vps-b')!.disconnectImpl = async () => { throw new Error('boom'); };
+    await manager.shutdown();
+    expect(finished).toBe(1); // awaited, and one failure did not skip the other
+    expect(connections.get('vps-a')!.disconnectCalls).toBe(1);
+    expect(connections.get('vps-b')!.disconnectCalls).toBe(1);
+  });
+
+  it('remembers that a host needs a password and skips it in autoConnect', async () => {
+    rooms.add({ hostAlias: 'vps-a', path: '/a', name: 'A' });
+    rooms.add({ hostAlias: 'vps-b', path: '/b', name: 'B' });
+    const first = make();
+    await first.connect('vps-a');
+    connections.get('vps-a')!.setState('needs_password', 'Digite a senha do servidor.');
+    expect(JSON.parse(fs.readFileSync(paths.hostsFile, 'utf-8'))).toEqual({ 'vps-a': { needsPassword: true } });
+
+    // A new app run: vps-a is skipped (idle, the UI asks on click); vps-b is key based.
+    connections.clear();
+    const second = make();
+    await second.autoConnect();
+    expect([...connections.keys()]).toEqual(['vps-b']);
+    expect(second.list()[0]!.status.state).toBe('idle');
+
+    // With a remembered password it is connected again.
+    connections.clear();
+    fs.writeFileSync(paths.passwordsFile, JSON.stringify({ 'vps-a': Buffer.from('pw').toString('base64') }));
+    const third = make();
+    expect(third.list()[0]!.rememberedPassword).toBe(true);
+    await third.autoConnect();
+    expect([...connections.keys()].sort()).toEqual(['vps-a', 'vps-b']);
+
+    // Reaching connected clears the mark.
+    connections.get('vps-a')!.setState('connected');
+    expect(JSON.parse(fs.readFileSync(paths.hostsFile, 'utf-8'))).toEqual({});
+  });
+
+  it('autoConnect connects hosts one at a time', async () => {
+    rooms.add({ hostAlias: 'vps-a', path: '/a', name: 'A' });
+    rooms.add({ hostAlias: 'vps-b', path: '/b', name: 'B' });
+    rooms.add({ hostAlias: 'vps-c', path: '/c', name: 'C' });
+    let running = 0;
+    let maxRunning = 0;
+    const order: string[] = [];
+    const manager = make({
+      connectImpl: (host) => async () => {
+        order.push(host);
+        running++;
+        maxRunning = Math.max(maxRunning, running);
+        await new Promise((r) => setTimeout(r, 10));
+        running--;
+      },
+    });
+    await manager.autoConnect();
+    expect(order).toEqual(['vps-a', 'vps-b', 'vps-c']);
+    expect(maxRunning).toBe(1);
+  });
+
+  it('rejects an empty nodeExe', () => {
+    expect(() => make({ nodeExe: '' })).toThrow(/nodeExe/);
+    expect(() => make({ nodeExe: '   ' })).toThrow(/nodeExe/);
+  });
+
+  it('connect rejects an alias that is not in the ssh config', async () => {
+    const manager = make();
+    await expect(manager.connect('nope')).rejects.toThrow(/nope/);
+    await expect(manager.disconnect('nope')).resolves.toBeUndefined();
+    expect(connections.size).toBe(0);
+  });
+
+  it('isolates throwing listeners and supports unsubscribing', async () => {
+    const manager = make();
+    const good: number[] = [];
+    manager.onChange(() => { throw new Error('listener bug'); });
+    const off = manager.onChange((hosts) => good.push(hosts.length));
+    await manager.connect('vps-a');
+    expect(() => connections.get('vps-a')!.setState('connecting')).not.toThrow();
+    expect(good).toEqual([3]);
+    off();
+    connections.get('vps-a')!.setState('connected');
+    expect(good).toEqual([3]);
+  });
+});
