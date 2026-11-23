@@ -80,25 +80,40 @@ export const EFFORT_LABEL: Record<EffortLevel, string> = {
 };
 export const EFFORT_DEFAULT_LABEL = 'Padrão';
 
+export const EFFORT_LOADING_TITLE = 'Carregando os modelos do servidor…';
+export const EFFORT_OLD_SERVICE_TITLE =
+  'O serviço deste servidor ainda não tem esforço: ele é atualizado numa próxima conexão sem agentes trabalhando.';
+export const EFFORT_NO_LEVELS_TITLE = 'Este modelo não tem níveis de esforço.';
+
 /**
  * O seletor de esforço: `Padrão` e os níveis que o modelo atual aceita; o nível escolhido continua à vista mesmo se
- * o modelo não o tiver (o Claude Code o rebaixa). Desligado para um modelo sem esforço e para um serviço que ainda
- * não informa os níveis (versão 0.1.0, antes da atualização).
+ * o modelo não o tiver (o Claude Code o rebaixa), e dá para voltar ao `Padrão`. Sem níveis e sem nível escolhido,
+ * fica desligado, com o motivo: carregando, serviço 0.1.0 (antes da atualização) ou modelo sem esforço.
  */
 export function effortOptions(
   hostInfo: HostInfo | null,
   model: string | null,
   current: EffortLevel | null,
-): { options: Array<{ value: EffortLevel | ''; label: string }>; disabled: boolean } {
-  const levels = hostInfo?.models.find((m) => m.value === model)?.effortLevels ?? [];
+): { options: Array<{ value: EffortLevel | ''; label: string }>; disabled: boolean; title: string | undefined } {
+  const row = hostInfo?.models.find((m) => m.value === model);
+  const levels = row?.effortLevels ?? [];
   const shown: EffortLevel[] = [...levels];
   if (current && !shown.includes(current)) shown.push(current);
+  const disabled = shown.length === 0;
+  const title = !disabled
+    ? undefined
+    : !hostInfo
+      ? EFFORT_LOADING_TITLE
+      : row && row.effortLevels === undefined
+        ? EFFORT_OLD_SERVICE_TITLE
+        : EFFORT_NO_LEVELS_TITLE;
   return {
     options: [
       { value: '', label: EFFORT_DEFAULT_LABEL },
       ...shown.map((value) => ({ value, label: EFFORT_LABEL[value] })),
     ],
-    disabled: levels.length === 0,
+    disabled,
+    title,
   };
 }
 
@@ -255,7 +270,7 @@ export function ChatHeader({
             className={select}
             value={effort ?? ''}
             disabled={offline || efforts.disabled}
-            title={efforts.disabled ? 'Este modelo não tem níveis de esforço.' : undefined}
+            title={efforts.title}
             onChange={(e) => {
               const value = e.target.value;
               void onSetEffort(value === '' ? null : (value as EffortLevel)).catch(() => {});

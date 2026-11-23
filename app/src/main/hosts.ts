@@ -151,7 +151,9 @@ export class HostManager {
       if (!withRooms.has(host.alias)) continue;
       const marks = this.marks.get(host.alias);
       if (marks?.blocked) continue; // terminou em erro, senha recusada etc.: só o usuário tenta de novo
-      if (!host.rememberedPassword && !host.keyAuth) continue;
+      // A senha que a tentativa vai usar, não a entrada do arquivo: uma senha lembrada que não abre (arquivo de outro
+      // PC, chave do Windows trocada) faria a tentativa sair só com a chave num servidor que pede senha.
+      if (this.vault.get(host.alias) === null && !host.keyAuth) continue;
       await this.connectionFor(host.alias).connect();
     }
   }

@@ -275,6 +275,7 @@ describe('ChatDrawer', () => {
     await waitFor(() => expect(optionLabels(screen.getByRole('combobox', { name: 'Modelo' }))).toHaveLength(3));
     expect(effort.disabled).toBe(true);
     expect(optionLabels(effort)).toEqual(['Padrão']);
+    expect(effort.title).toBe('Este modelo não tem níveis de esforço.');
     cleanup();
     clearHostInfoCache();
 
@@ -289,6 +290,23 @@ describe('ChatDrawer', () => {
     effort = screen.getByRole('combobox', { name: 'Esforço' }) as HTMLSelectElement;
     await waitFor(() => expect(optionLabels(screen.getByRole('combobox', { name: 'Modelo' }))).toHaveLength(3));
     expect(effort.disabled).toBe(true);
+    expect(effort.title).toBe(
+      'O serviço deste servidor ainda não tem esforço: ele é atualizado numa próxima conexão sem agentes trabalhando.',
+    );
+  });
+
+  it('a level chosen on another model can still go back to Padrão on a model without effort', async () => {
+    const fake = fakeApi({ summary: summary({ model: 'haiku', effort: 'high', lastSeq: 1 }) });
+    window.escritorio = fake.api;
+    renderDrawer();
+    const effort = screen.getByRole('combobox', { name: 'Esforço' }) as HTMLSelectElement;
+    await waitFor(() => expect(optionLabels(screen.getByRole('combobox', { name: 'Modelo' }))).toHaveLength(3));
+    expect(effort.disabled).toBe(false);
+    expect(optionLabels(effort)).toEqual(['Padrão', 'Alto']);
+    fireEvent.change(effort, { target: { value: '' } });
+    await waitFor(() =>
+      expect(fake.calls('agent.setEffort')).toEqual([{ type: 'agent.setEffort', agentId: 'a1', effort: null }]),
+    );
   });
 
   it('the chat uses the modern (non-pixel) font scope', () => {

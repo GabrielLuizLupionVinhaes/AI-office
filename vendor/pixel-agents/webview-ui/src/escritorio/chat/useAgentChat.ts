@@ -11,6 +11,7 @@ import type {
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
 
 import type { AgentKey, EscritorioApi } from '../api.js';
+import { useHosts } from '../useHosts.js';
 import { followSummary } from '../chatLogic.js';
 import { cleanReason } from '../remoteErrors.js';
 import { type ChatAction, chatReducer, type ChatState, initialChatState } from './chatReducer.js';
@@ -115,6 +116,10 @@ export function useAgentChat(key: AgentKey | null): AgentChat {
   const hostInfo = key && info?.host === key.hostAlias ? info.info : null;
   const [failure, setFailure] = useState<{ id: string; message: string } | null>(null);
   const loadError = failure && failure.id === keyId ? failure.message : null;
+  // A versão do serviço que o servidor deste agente tem agora (conectado); null fora do ar.
+  const hosts = useHosts();
+  const liveVersion = key ? (hosts.find((h) => h.alias === key.hostAlias)?.status.serviceVersion ?? null) : null;
+  const reloadedFor = useRef<string | null>(null);
 
   const session = useRef<Session | null>(null);
   const latest = useRef(state);
@@ -192,6 +197,25 @@ export function useAgentChat(key: AgentKey | null): AgentChat {
       stopSummary();
     };
   }, [keyId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // O serviço do servidor mudou de versão (ex.: a atualização adiada foi instalada): a lista de modelos e de níveis de
+  // esforço é pedida de novo, para este chat e para os próximos (o cache do servidor é trocado). Uma vez por versão
+  // vista, para nunca repetir em laço se as duas versões não baterem.
+  const cachedVersion = hostInfo?.serviceVersion ?? null;
+  useEffect(() => {
+    const api = window.escritorio;
+    if (!api || !key || liveVersion === null || cachedVersion === null || cachedVersion === liveVersion) return;
+    const marker = `${keyIdOf(key)}@${liveVersion}`;
+    if (reloadedFor.current === marker) return;
+    reloadedFor.current = marker;
+    hostInfoCache.delete(key.hostAlias);
+    void hostInfoFor(api, key).then(
+      (hi) => {
+        if (session.current?.id === keyIdOf(key)) setInfo({ host: key.hostAlias, info: hi });
+      },
+      () => {},
+    );
+  }, [keyId, liveVersion, cachedVersion]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const loadOlder = useCallback(async () => {
     const sess = session.current;

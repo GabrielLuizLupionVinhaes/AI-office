@@ -71,9 +71,11 @@ describe('HostManager', () => {
     } as unknown as RemoteBridge;
   }
 
-  function make(overrides: { nodeExe?: string; connectImpl?: (host: string) => () => Promise<void> } = {}): HostManager {
+  function make(overrides: {
+    nodeExe?: string; connectImpl?: (host: string) => () => Promise<void>; cipher?: typeof cipher;
+  } = {}): HostManager {
     return new HostManager({
-      paths, bridge: bridge(), rooms, bundle, cipher,
+      paths, bridge: bridge(), rooms, bundle, cipher: overrides.cipher ?? cipher,
       nodeExe: overrides.nodeExe ?? 'C:\\node\\node.exe', runAsNode: false,
       createConnection: (host) => {
         const fake = new FakeConnection();
@@ -169,6 +171,21 @@ describe('HostManager', () => {
     await manager.autoConnect();
     expect([...connections.keys()].sort()).toEqual(['vps-a', 'vps-b']);
     expect(connections.get('vps-a')!.connectCalls).toEqual([undefined]);
+  });
+
+  it.each([
+    ['marked as needing a password', { 'vps-a': { needsPassword: true } }],
+    // First login from the password dialog with "Lembrar": connected with a password, so no mark at all.
+    ['with no mark (a password login from the dialog)', {}],
+  ])('autoConnect skips a host %s when the remembered password cannot be read', async (_label, marks) => {
+    // passwords.json copied from another PC (or the Windows key changed): the entry exists but does not decrypt.
+    rooms.add({ hostAlias: 'vps-a', path: '/a', name: 'A' });
+    seedMarks(marks);
+    fs.writeFileSync(paths.passwordsFile, JSON.stringify({ 'vps-a': Buffer.from('lixo').toString('base64') }));
+    const unreadable = { ...cipher, decrypt: () => { throw new Error('chave errada'); } };
+    const manager = make({ cipher: unreadable });
+    await manager.autoConnect();
+    expect(connections.size).toBe(0); // no key-only login: the password it would have used is gone
   });
 
   it('autoConnect never tries a host it knows nothing about (a first key-only try on a shared server)', async () => {

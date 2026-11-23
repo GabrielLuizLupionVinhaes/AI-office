@@ -3,7 +3,7 @@ import type { AgentEvent, AgentSummary, ClientRequest, EventEnvelope, HostInfo }
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { AgentKey, EscritorioApi } from '../../src/escritorio/api.js';
+import type { AgentKey, EscritorioApi, HostView } from '../../src/escritorio/api.js';
 import { clearHostInfoCache, useAgentChat } from '../../src/escritorio/chat/useAgentChat.js';
 
 const KEY: AgentKey = { hostAlias: 'vps', agentId: 'a1' };
@@ -43,11 +43,20 @@ type Handler = (key: AgentKey, request: ClientRequest) => unknown;
 /** Um `window.escritorio` falso: os pedidos passam por `handler`; eventos, resumos e resync são disparados à mão. */
 function fakeApi(handler: Handler, firstSummary: AgentSummary | null = null) {
   const subs = new Set<{ key: AgentKey; fn: (e: EventEnvelope) => void }>();
+  const hostFns = new Set<(h: HostView[]) => void>();
   const summaryFns = new Set<(k: AgentKey, s: AgentSummary) => void>();
   const resyncFns = new Set<(k: AgentKey) => void>();
   const request = vi.fn(async (key: AgentKey, req: ClientRequest) => handler(key, req));
   const api = {
-    hosts: { list: async () => [], connect: async () => {}, disconnect: async () => {}, onChange: () => () => {} },
+    hosts: {
+      list: async () => [],
+      connect: async () => {},
+      disconnect: async () => {},
+      onChange: (fn: (h: HostView[]) => void) => {
+        hostFns.add(fn);
+        return () => hostFns.delete(fn);
+      },
+    },
     rooms: {
       list: async () => [],
       add: async () => {
@@ -90,6 +99,14 @@ function fakeApi(handler: Handler, firstSummary: AgentSummary | null = null) {
     },
     pushSummary(key: AgentKey, s: AgentSummary) {
       for (const fn of summaryFns) fn(key, s);
+    },
+    /** O servidor `vps` conectado com esta versão do serviço (como o `hosts.onChange` do app). */
+    serviceVersion(version: string) {
+      const view: HostView = {
+        alias: 'vps', hostName: null, user: null, inUse: true, rememberedPassword: false, keyAuth: false,
+        status: { state: 'connected', message: null, deferredUpdate: false, serviceVersion: version },
+      };
+      for (const fn of hostFns) fn([view]);
     },
     historyCalls: () =>
       request.mock.calls.filter(([, r]) => r.type === 'agent.history').map(([k, r]) => ({ key: k, request: r })),
@@ -294,6 +311,42 @@ describe('useAgentChat', () => {
     await waitFor(() => expect(b.result.current.hostInfo).toEqual(HOST_INFO));
     await waitFor(() => expect(c.result.current.hostInfo).toEqual(HOST_INFO));
     expect(fake.hostInfoCalls().sort()).toEqual(['outro', 'vps']);
+  });
+
+  it('a new service version on the server reloads host info (the effort levels come with it)', async () => {
+    let version = '0.1.0+old';
+    const fake = fakeApi((_k, req) => {
+      if (req.type === 'host.info') return { ...HOST_INFO, serviceVersion: version };
+      return { events: [], hasMore: false };
+    });
+    window.escritorio = fake.api;
+    const { result } = renderHook(() => useAgentChat(KEY));
+    await waitFor(() => expect(result.current.hostInfo?.serviceVersion).toBe('0.1.0+old'));
+    act(() => fake.serviceVersion('0.1.0+old')); // the same version: nothing to reload
+    expect(fake.hostInfoCalls()).toHaveLength(1);
+
+    version = '0.1.0+new'; // the update installed while the chat was open (or closed: the cache would be stale)
+    act(() => fake.serviceVersion('0.1.0+new'));
+    await waitFor(() => expect(result.current.hostInfo?.serviceVersion).toBe('0.1.0+new'));
+    expect(fake.hostInfoCalls()).toHaveLength(2);
+
+    // A chat opened later on the same server uses the fresh entry, not the old one.
+    const other = renderHook(() => useAgentChat({ hostAlias: 'vps', agentId: 'a2' }));
+    await waitFor(() => expect(other.result.current.hostInfo?.serviceVersion).toBe('0.1.0+new'));
+  });
+
+  it('a host info that keeps reporting another version is not reloaded in a loop', async () => {
+    const fake = fakeApi((_k, req) => {
+      if (req.type === 'host.info') return { ...HOST_INFO, serviceVersion: 'sempre-outra' };
+      return { events: [], hasMore: false };
+    });
+    window.escritorio = fake.api;
+    const { result } = renderHook(() => useAgentChat(KEY));
+    await waitFor(() => expect(result.current.hostInfo).not.toBeNull());
+    act(() => fake.serviceVersion('0.1.0+x'));
+    await waitFor(() => expect(fake.hostInfoCalls()).toHaveLength(2));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(fake.hostInfoCalls()).toHaveLength(2); // one reload per version seen, never more
   });
 
   it("switching agents drops the previous agent's late answers", async () => {

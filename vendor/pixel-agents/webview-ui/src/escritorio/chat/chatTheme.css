@@ -18,14 +18,17 @@
   font-family: var(--chat-sans);
 }
 
-/* Código, comandos e diffs continuam monoespaçados. */
+/* Código, comandos e diffs continuam monoespaçados, inclusive os trechos coloridos (`span.hljs-*`) dentro deles. */
 .chat-ui .chat-mono,
 .chat-ui .chat-mono *,
 .chat-ui pre,
+.chat-ui pre *,
 .chat-ui code,
+.chat-ui code *,
 .chat-ui kbd {
   font-family: var(--chat-mono);
 }
+/* O markdown.css define o próprio `--chat-mono` em `.chat-markdown`: esta regra (mais específica) o substitui. */
 .chat-ui .chat-markdown {
   --chat-mono: 'Cascadia Mono', 'Cascadia Code', Consolas, ui-monospace, SFMono-Regular, Menlo, monospace;
   line-height: 1.55;
