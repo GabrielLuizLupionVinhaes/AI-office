@@ -136,12 +136,29 @@ describe('remote scripts', () => {
     expect(install).toContain("x86_64) NODE_ARCH='x64'");
     expect(install).toContain("aarch64) NODE_ARCH='arm64'");
     expect(install).toContain('file="node-$NODE_VERSION-linux-$NODE_ARCH.tar.xz"');
-    expect(install).toContain('curl -fsSL -o "$BASE/tmp/$file" "$NODE_DIST/$file"');
-    expect(install).toContain('curl -fsSL -o "$BASE/tmp/SHASUMS256.txt" "$NODE_DIST/SHASUMS256.txt"');
-    expect(install).toContain('wget -qO "$BASE/tmp/SHASUMS256.txt" "$NODE_DIST/SHASUMS256.txt"');
+    expect(install).toContain('-o "$BASE/tmp/$file" "$NODE_DIST/$file"');
+    expect(install).toContain('-o "$BASE/tmp/SHASUMS256.txt" "$NODE_DIST/SHASUMS256.txt"');
+    expect(install).toContain('-qO "$BASE/tmp/SHASUMS256.txt" "$NODE_DIST/SHASUMS256.txt"');
     expect(install).toContain('grep -q " $file\\$" "$BASE/tmp/SHASUMS256.txt"');
     expect(install).toContain('(cd "$BASE/tmp" && grep " $file\\$" SHASUMS256.txt | sha256sum -c -)');
     expect(install).toContain('if [ "$(runtime_version)" = "$NODE_VERSION" ]; then');
+  });
+
+  it('install.sh bounds every download and keeps wget state under "$BASE"', () => {
+    const code = codeLines(readRemoteScript('install.sh'));
+    // Um download parado seguraria a trava da instalação para sempre.
+    const curls = code.filter((line) => /\bcurl -/.test(line));
+    expect(curls).toHaveLength(2);
+    for (const line of curls) {
+      expect(line).toContain('curl -fsSL --connect-timeout 30 --max-time 900 --speed-limit 1024 --speed-time 60 -o "$BASE/tmp/');
+    }
+    // O wget grava o ~/.wget-hsts (o nodejs.org manda HSTS): com HOME em "$BASE/tmp" ele fica na pasta do app.
+    const wgets = code.filter((line) => /\bwget -/.test(line));
+    expect(wgets).toHaveLength(2);
+    for (const line of wgets) expect(line).toMatch(/^\s*HOME="\$BASE\/tmp" wget --timeout=30 --tries=2 -qO "\$BASE\/tmp\//);
+    expect(code.filter((line) => /\bnpm ci --/.test(line))).toEqual([
+      expect.stringContaining('npm ci --omit=dev --ignore-scripts --no-audit --no-fund --loglevel=error --fetch-timeout=60000 --fetch-retries=2)'),
+    ]);
   });
 
   it('install.sh starts the service in a subshell with setsid nohup and stdin from /dev/null', () => {
@@ -166,13 +183,19 @@ describe('remote scripts', () => {
       expect(block).toContain('proc_cwd="$(readlink "/proc/$pid/cwd" 2>/dev/null)" || return 1');
       expect(block).toContain('[ -n "$app_dir" ] && [ -n "$proc_cwd" ] && [ "$proc_cwd" = "$app_dir" ] || return 1');
       expect(block).toContain('< "/proc/$pid/cmdline"');
-      expect(block).toMatch(/service\.mjs \| \*\/service\.mjs\) found=yes/);
+      // O argv exato da partida: `node service.mjs` (um `vim service.mjs` na pasta do app não passa).
+      expect(block).toContain('[ "$count" -eq 2 ] || return 1');
+      expect(block).toContain('case "$first" in node | */node) ;; *) return 1 ;; esac');
+      expect(block).toContain('case "$second" in service.mjs | */service.mjs) ;; *) return 1 ;; esac');
       expect(block).toContain('if [ -n "$pid" ] && is_our_service "$pid"; then');
     }
     const install = codeLines(readRemoteScript('install.sh')).join('\n');
+    // A varredura do /proc também acha uma instância que ainda não gravou o server.json.
+    expect(install).toContain('for entry in /proc/[1-9]*; do');
+    expect(install).toContain('if is_our_service "$pid"; then SERVICE_PIDS+=("$pid"); fi');
     // O único sinal que o install.sh manda é TERM, logo depois da checagem de identidade do mesmo pid.
-    expect(install.match(/\bkill\b(?! -0 )[^\n]*/g)).toEqual(['kill -TERM "$pid" 2>/dev/null || true']);
-    expect(install).toMatch(/is_our_service "\$pid" \|\| return 0\n\s*kill -TERM "\$pid"/);
+    expect(install.match(/\bkill\b(?! -0 )[^\n]*/g)).toEqual(['kill -TERM "$target" 2>/dev/null || true']);
+    expect(install).toMatch(/if is_our_service "\$target"; then\n\s*kill -TERM "\$target"/);
     expect(install).not.toMatch(/\b(pkill|killall)\b|kill\s+-(9|KILL|SIGKILL)\b/);
   });
 
@@ -291,12 +314,14 @@ describe('remote scripts', () => {
     if (!bashSees(home, true)) context.skip();
     writeFileSync(join(app, 'package.json'), '{\n  "name": "escritorio-ia-service",\n  "version": "0.1.0+abcdef12"\n}\n');
     writeFileSync(join(dir, '.escritorio-ia', 'service', 'state.json'), '{"pid":1,"activeTurns":2,"agents":1}');
+    // O "service.mjs" dos processos de teste: anota o pid e fica vivo lendo o stdin (sem filhos).
+    for (const folder of [app, elsewhere]) writeFileSync(join(folder, 'service.mjs'), 'echo $$ > "$PIDFILE"; read -r _\n');
 
-    /** Um bash que fica vivo (lendo o stdin, sem filhos) com o argv e a pasta dados; devolve o pid dele. */
-    async function program(arg0: string, cwd: string): Promise<{ pid: string; child: ChildProcess }> {
+    /** Um bash com exatamente o argv dado (exec -a) na pasta dada; devolve o pid dele. */
+    async function program(argv: string[], cwd: string): Promise<{ pid: string; child: ChildProcess }> {
       const pidFile = join(dir, `pid-${children.length}`);
-      const child = spawn('bash', ['-c', 'echo $$ > "$1"; read -r _', arg0, pidFile], {
-        cwd, stdio: ['pipe', 'ignore', 'ignore'],
+      const child = spawn('bash', ['-c', 'name="$1"; shift; exec -a "$name" bash "$@"', '_', ...argv], {
+        cwd, env: { ...process.env, PIDFILE: pidFile.replaceAll('\\', '/') }, stdio: ['pipe', 'ignore', 'ignore'],
       });
       children.push(child);
       for (let i = 0; i < 400; i++) {
@@ -312,16 +337,22 @@ describe('remote scripts', () => {
       return parseStatusOutput(runStatus(home));
     }
 
-    const notInApp = await program('service.mjs', elsewhere); // roda "service.mjs", mas em outra pasta
-    const notService = await program('outro.mjs', app); // na pasta do app, mas é outro programa
-    const ours = await program('/caminho/do/app/service.mjs', app);
+    const notInApp = await program(['node', 'service.mjs'], elsewhere); // o argv certo, mas em outra pasta
+    const vim = await program(['vim', 'service.mjs'], app); // um editor aberto na pasta do app
+    const extraArgs = await program(['node', '--norc', 'service.mjs'], app); // outro argv de node
+    const shell = await program(['bash', '-c', 'echo $$ > "$PIDFILE"; read -r _', 'service.mjs'], app);
+    const ours = await program(['node', 'service.mjs'], app);
+    const oursWithPaths = await program(['/usr/local/bin/node', `${app.replaceAll('\\', '/')}/service.mjs`], app);
 
-    expect(statusFor(notInApp.pid)).toMatchObject({ running: false, server: null });
-    expect(statusFor(notService.pid)).toMatchObject({ running: false, server: null });
-    expect(statusFor(ours.pid)).toMatchObject({
-      installedVersion: '0.1.0+abcdef12', running: true, activeTurns: 2,
-      server: { port: 45678, token: TOKEN, serviceVersion: '0.1.0+abcdef12' },
-    });
+    for (const other of [notInApp, vim, extraArgs, shell]) {
+      expect(statusFor(other.pid)).toMatchObject({ running: false, server: null });
+    }
+    for (const service of [ours, oursWithPaths]) {
+      expect(statusFor(service.pid)).toMatchObject({
+        installedVersion: '0.1.0+abcdef12', running: true, activeTurns: 2,
+        server: { port: 45678, token: TOKEN, serviceVersion: '0.1.0+abcdef12' },
+      });
+    }
 
     // O serviço morreu: o pid que ficou no server.json não conta mais.
     const exited = new Promise((resolve) => ours.child.once('exit', resolve));

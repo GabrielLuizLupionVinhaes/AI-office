@@ -21,6 +21,7 @@ VERSION_ARG_RE='^[0-9A-Za-z.+_-]+$'
 STEP='preparação'
 NODE_ARCH=''
 BASE=''
+SERVICE_PIDS=()
 
 # >>> bloco comum (igual em status.sh e install.sh)
 # Todo valor do JSON de status passa por uma destas expressões; o que não passar vira null.
@@ -96,21 +97,23 @@ runtime_version() {
 }
 
 # Se o pid $1 é o serviço desta instalação. A VPS é compartilhada e o número que ficou no server.json pode
-# ter passado a outro programa, então só conta se o pid estiver vivo, tiver um argumento service.mjs (ou
-# .../service.mjs) e estiver na pasta do app: a mesma regra que o serviço usa (isServiceProcess).
+# ter passado a outro programa, então só conta se o pid estiver vivo, estiver na pasta do app e tiver
+# exatamente o argv da partida, `node service.mjs` (cada um pode vir com caminho). É mais estrita que a regra
+# do próprio serviço (isServiceProcess): um `vim service.mjs` aberto na pasta do app não passa.
 is_our_service() {
-  local pid="$1" app_dir='' proc_cwd='' arg='' found=no
+  local pid="$1" app_dir='' proc_cwd='' arg='' count=0 first='' second=''
   matches "$PID_RE" "$pid" || return 1
   kill -0 "$pid" 2>/dev/null || return 1
   app_dir="$(cd "$BASE/service/app" 2>/dev/null && pwd -P)" || return 1
   proc_cwd="$(readlink "/proc/$pid/cwd" 2>/dev/null)" || return 1
   [ -n "$app_dir" ] && [ -n "$proc_cwd" ] && [ "$proc_cwd" = "$app_dir" ] || return 1
   while IFS= read -r -d '' arg || [ -n "$arg" ]; do
-    case "$arg" in
-      service.mjs | */service.mjs) found=yes ;;
-    esac
+    count=$((count + 1))
+    if [ "$count" -eq 1 ]; then first="$arg"; elif [ "$count" -eq 2 ]; then second="$arg"; fi
   done 2>/dev/null < "/proc/$pid/cmdline" || return 1
-  [ "$found" = yes ]
+  [ "$count" -eq 2 ] || return 1
+  case "$first" in node | */node) ;; *) return 1 ;; esac
+  case "$second" in service.mjs | */service.mjs) ;; *) return 1 ;; esac
 }
 
 # Imprime a linha ESCRITORIO_STATUS com o estado de agora. Sem "$BASE" (HOME inválido), só a plataforma.
@@ -189,6 +192,21 @@ exit_if_running() {
   fi
 }
 
+# Põe em SERVICE_PIDS todo processo vivo do serviço desta instalação, com ou sem server.json: uma partida que
+# ainda não gravou o server.json (load demorado, disco lento) também conta.
+scan_service_pids() {
+  local entry='' pid='' app_dir=''
+  SERVICE_PIDS=()
+  app_dir="$(cd "$BASE/service/app" 2>/dev/null && pwd -P)" || return 0
+  [ -n "$app_dir" ] || return 0
+  for entry in /proc/[1-9]*; do
+    pid="${entry#/proc/}"
+    # Filtro sem fork antes da checagem completa: só o que roda na pasta do app.
+    [ "$entry/cwd" -ef "$app_dir" ] || continue
+    if is_our_service "$pid"; then SERVICE_PIDS+=("$pid"); fi
+  done
+}
+
 # Passo 2: o Node privado em "$BASE/runtime/node", baixado de nodejs.org e conferido com o SHASUMS256.txt da
 # mesma pasta. Um serviço antigo que ainda roda segue funcionando: o Linux mantém aberto o binário apagado.
 ensure_node() {
@@ -198,13 +216,18 @@ ensure_node() {
   command -v sha256sum >/dev/null 2>&1 || fail 'sha256sum ausente'
   rm -rf "$BASE/tmp"
   mkdir -p "$BASE/tmp/extract"
+  # Os downloads têm prazo: um download parado seguraria a trava, e toda instalação seguinte daria "outra
+  # instalação em andamento".
   if command -v curl >/dev/null 2>&1; then
-    curl -fsSL -o "$BASE/tmp/$file" "$NODE_DIST/$file" </dev/null >&2 || fail "não foi possível baixar $file"
-    curl -fsSL -o "$BASE/tmp/SHASUMS256.txt" "$NODE_DIST/SHASUMS256.txt" </dev/null >&2 \
+    curl -fsSL --connect-timeout 30 --max-time 900 --speed-limit 1024 --speed-time 60 -o "$BASE/tmp/$file" "$NODE_DIST/$file" </dev/null >&2 \
+      || fail "não foi possível baixar $file"
+    curl -fsSL --connect-timeout 30 --max-time 900 --speed-limit 1024 --speed-time 60 -o "$BASE/tmp/SHASUMS256.txt" "$NODE_DIST/SHASUMS256.txt" </dev/null >&2 \
       || fail 'não foi possível baixar o SHASUMS256.txt do Node'
   elif command -v wget >/dev/null 2>&1; then
-    wget -qO "$BASE/tmp/$file" "$NODE_DIST/$file" </dev/null >&2 || fail "não foi possível baixar $file"
-    wget -qO "$BASE/tmp/SHASUMS256.txt" "$NODE_DIST/SHASUMS256.txt" </dev/null >&2 \
+    # O wget grava o ~/.wget-hsts (o nodejs.org manda HSTS): com HOME em "$BASE/tmp" ele não sai da pasta.
+    HOME="$BASE/tmp" wget --timeout=30 --tries=2 -qO "$BASE/tmp/$file" "$NODE_DIST/$file" </dev/null >&2 \
+      || fail "não foi possível baixar $file"
+    HOME="$BASE/tmp" wget --timeout=30 --tries=2 -qO "$BASE/tmp/SHASUMS256.txt" "$NODE_DIST/SHASUMS256.txt" </dev/null >&2 \
       || fail 'não foi possível baixar o SHASUMS256.txt do Node'
   else
     fail 'não há curl nem wget para baixar o Node'
@@ -243,23 +266,37 @@ prepare_package() {
     fail 'pacote corrompido'
   fi
   STEP='npm ci'
-  # O cache do npm fica em "$BASE": o ~/.npm é do root, que todos usam neste servidor.
-  (cd "$BASE/service/app.new" && PATH="$BASE/runtime/node/bin:$PATH" npm_config_cache="$BASE/npm-cache" npm_config_update_notifier=false npm ci --omit=dev --ignore-scripts --no-audit --no-fund --loglevel=error) >&2 \
+  # O cache do npm fica em "$BASE": o ~/.npm é do root, que todos usam neste servidor. Cada pedido ao registro
+  # tem prazo (o npm também roda com a trava).
+  (cd "$BASE/service/app.new" && PATH="$BASE/runtime/node/bin:$PATH" npm_config_cache="$BASE/npm-cache" npm_config_update_notifier=false npm ci --omit=dev --ignore-scripts --no-audit --no-fund --loglevel=error --fetch-timeout=60000 --fetch-retries=2) >&2 \
     || fail 'npm ci falhou no pacote novo'
 }
 
-# Passo 4: para o serviço antigo, só se o pid do server.json passar na checagem de identidade. Se ele não
-# parar em 10 s, as pastas não são trocadas: duas instâncias dividiriam os mesmos dados.
+# Passo 4: para o serviço antigo, registrado no server.json ou ainda subindo; só recebe sinal o que passar na
+# checagem de identidade. Se algum não parar em 10 s, as pastas não são trocadas: duas instâncias dividiriam
+# os mesmos dados, e a que ficasse em app.old perderia o código na instalação seguinte.
 stop_old_service() {
-  local pid='' waited=0
+  local pid='' target='' waited=0 running=no
   STEP='parada do serviço anterior'
-  [ -e "$BASE/service/server.json" ] || return 0
-  pid="$(json_number "$BASE/service/server.json" pid)" || pid=''
-  [ -n "$pid" ] || fail 'pid ilegível no server.json'
-  # Arquivo velho: o número pode ser de outro programa agora. Não há o que parar, e esse pid nunca recebe sinal.
-  is_our_service "$pid" || return 0
-  kill -TERM "$pid" 2>/dev/null || true
-  while is_our_service "$pid"; do
+  if [ -e "$BASE/service/server.json" ]; then
+    pid="$(json_number "$BASE/service/server.json" pid)" || pid=''
+    [ -n "$pid" ] || fail 'pid ilegível no server.json'
+  fi
+  # Um pid do server.json que ainda é o serviço aparece na varredura; um velho (talvez de outro programa
+  # agora) não passa na checagem e nunca recebe sinal.
+  scan_service_pids
+  [ "${#SERVICE_PIDS[@]}" -gt 0 ] || return 0
+  for target in "${SERVICE_PIDS[@]}"; do
+    if is_our_service "$target"; then
+      kill -TERM "$target" 2>/dev/null || true
+    fi
+  done
+  while :; do
+    running=no
+    for target in "${SERVICE_PIDS[@]}"; do
+      if is_our_service "$target"; then running=yes; fi
+    done
+    [ "$running" = yes ] || return 0
     [ "$waited" -lt 20 ] || fail 'o serviço anterior não parou'
     sleep 0.5
     waited=$((waited + 1))
@@ -276,19 +313,43 @@ swap_app_dirs() {
   mv "$BASE/service/app.new" "$BASE/service/app"
 }
 
-# Passos 6 e 7: inicia o serviço com o comando das Global Constraints (caminhos absolutos em "$BASE") e
+# Passos 6 e 7: inicia o serviço, a menos que uma instância já esteja viva (registrada ou ainda subindo), e
 # espera até 15 s por um server.json cujo pid passe na checagem de identidade. Se não vier, o status sai com
 # "server" null, o fim do service.log vai para o stderr e o código é 0: o app trata como falha ao iniciar.
 start_and_report() {
   local pid='' tries=0
-  exit_if_running
   STEP='início do serviço'
+  # Nunca uma segunda instância: se uma partida anterior ainda está subindo, só se espera por ela.
+  scan_service_pids
+  if [ "${#SERVICE_PIDS[@]}" -eq 0 ]; then
+    launch_service
+  fi
+  STEP='espera do serviço'
+  while :; do
+    pid="$(json_number "$BASE/service/server.json" pid)" || pid=''
+    if [ -n "$pid" ] && is_our_service "$pid"; then
+      print_status
+      exit 0
+    fi
+    [ "$tries" -lt 30 ] || break
+    sleep 0.5
+    tries=$((tries + 1))
+  done
+  print_status
+  tail -n 40 "$BASE/service/logs/service.log" >&2 2>/dev/null || true
+  exit 0
+}
+
+# Lança o serviço com o comando das Global Constraints, com caminhos absolutos em "$BASE".
+launch_service() {
+  local pid=''
   command -v setsid >/dev/null 2>&1 || fail 'setsid ausente'
   command -v nohup >/dev/null 2>&1 || fail 'nohup ausente'
-  # O serviço não roda: um pid legível no server.json é de um arquivo velho, que sai do caminho para não ser
-  # tomado pelo do serviço novo se o número se repetir.
+  # Um pid legível no server.json que não passa na checagem agora é de um arquivo velho: ele sai do caminho
+  # para não ser tomado pelo do serviço novo se o número se repetir. Se passar, o serviço acabou de subir.
   pid="$(json_number "$BASE/service/server.json" pid)" || pid=''
   if [ -n "$pid" ]; then
+    if is_our_service "$pid"; then return 0; fi
     rm -f "$BASE/service/server.json"
   fi
   mkdir -p "$BASE/service/logs"
@@ -296,19 +357,6 @@ start_and_report() {
   # comando digitado no terminal) e não herda o fd 9 da trava, que senão ficaria presa enquanto ele rodasse.
   cd "$BASE/service/app" && (umask "$CALLER_UMASK"; PATH="$BASE/runtime/node/bin:$PATH" setsid nohup node service.mjs >> "$BASE/service/logs/service.log" 2>&1 < /dev/null 9>&- &) \
     || fail 'a pasta do serviço sumiu'
-  STEP='espera do serviço'
-  while [ "$tries" -lt 30 ]; do
-    sleep 0.5
-    tries=$((tries + 1))
-    pid="$(json_number "$BASE/service/server.json" pid)" || pid=''
-    if [ -n "$pid" ] && is_our_service "$pid"; then
-      print_status
-      exit 0
-    fi
-  done
-  print_status
-  tail -n 40 "$BASE/service/logs/service.log" >&2 2>/dev/null || true
-  exit 0
 }
 
 # --start-only: inicia o serviço já instalado, sem atualizar (passos 6 e 7).

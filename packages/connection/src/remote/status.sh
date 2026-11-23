@@ -81,21 +81,23 @@ runtime_version() {
 }
 
 # Se o pid $1 é o serviço desta instalação. A VPS é compartilhada e o número que ficou no server.json pode
-# ter passado a outro programa, então só conta se o pid estiver vivo, tiver um argumento service.mjs (ou
-# .../service.mjs) e estiver na pasta do app: a mesma regra que o serviço usa (isServiceProcess).
+# ter passado a outro programa, então só conta se o pid estiver vivo, estiver na pasta do app e tiver
+# exatamente o argv da partida, `node service.mjs` (cada um pode vir com caminho). É mais estrita que a regra
+# do próprio serviço (isServiceProcess): um `vim service.mjs` aberto na pasta do app não passa.
 is_our_service() {
-  local pid="$1" app_dir='' proc_cwd='' arg='' found=no
+  local pid="$1" app_dir='' proc_cwd='' arg='' count=0 first='' second=''
   matches "$PID_RE" "$pid" || return 1
   kill -0 "$pid" 2>/dev/null || return 1
   app_dir="$(cd "$BASE/service/app" 2>/dev/null && pwd -P)" || return 1
   proc_cwd="$(readlink "/proc/$pid/cwd" 2>/dev/null)" || return 1
   [ -n "$app_dir" ] && [ -n "$proc_cwd" ] && [ "$proc_cwd" = "$app_dir" ] || return 1
   while IFS= read -r -d '' arg || [ -n "$arg" ]; do
-    case "$arg" in
-      service.mjs | */service.mjs) found=yes ;;
-    esac
+    count=$((count + 1))
+    if [ "$count" -eq 1 ]; then first="$arg"; elif [ "$count" -eq 2 ]; then second="$arg"; fi
   done 2>/dev/null < "/proc/$pid/cmdline" || return 1
-  [ "$found" = yes ]
+  [ "$count" -eq 2 ] || return 1
+  case "$first" in node | */node) ;; *) return 1 ;; esac
+  case "$second" in service.mjs | */service.mjs) ;; *) return 1 ;; esac
 }
 
 # Imprime a linha ESCRITORIO_STATUS com o estado de agora. Sem "$BASE" (HOME inválido), só a plataforma.
