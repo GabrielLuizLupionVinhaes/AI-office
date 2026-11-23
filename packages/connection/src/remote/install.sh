@@ -215,6 +215,16 @@ scan_service_pids() {
   done
 }
 
+# Se o pid $1 está em SERVICE_PIDS, da última varredura.
+in_service_pids() {
+  local target=''
+  [ "${#SERVICE_PIDS[@]}" -gt 0 ] || return 1
+  for target in "${SERVICE_PIDS[@]}"; do
+    if [ "$target" = "$1" ]; then return 0; fi
+  done
+  return 1
+}
+
 # Passo 2: o Node privado em "$BASE/runtime/node", baixado de nodejs.org e conferido com o SHASUMS256.txt da
 # mesma pasta. Um serviço antigo que ainda roda segue funcionando: o Linux mantém aberto o binário apagado.
 ensure_node() {
@@ -293,9 +303,14 @@ stop_old_service() {
     pid="$(json_number "$BASE/service/server.json" pid)" || pid=''
     [ -n "$pid" ] || fail 'pid ilegível no server.json'
   fi
-  # Um pid do server.json que ainda é o serviço aparece na varredura; um velho (talvez de outro programa
-  # agora) não passa na checagem e nunca recebe sinal.
+  # Um pid do server.json que ainda é o serviço, com o Node privado, aparece na varredura; um velho (talvez de
+  # outro programa agora) não passa na checagem e nunca recebe sinal.
   scan_service_pids
+  # O registrado que passa na checagem mas ficou fora da varredura roda outro Node (iniciado à mão): parar só o
+  # resto e trocar as pastas deixaria duas instâncias nos mesmos dados. Nada recebe sinal e nada é trocado.
+  if [ -n "$pid" ] && is_our_service "$pid" && ! in_service_pids "$pid"; then
+    fail 'o serviço em execução não usa o Node do Escritório IA; pare-o manualmente antes de atualizar'
+  fi
   [ "${#SERVICE_PIDS[@]}" -gt 0 ] || return 0
   for target in "${SERVICE_PIDS[@]}"; do
     if is_our_service "$target"; then

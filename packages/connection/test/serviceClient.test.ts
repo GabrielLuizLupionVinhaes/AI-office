@@ -165,6 +165,58 @@ describe("ServiceClient", () => {
     expect(cursors.get(agent.agentId)).toBe(agents[0]!.lastSeq);
   });
 
+  it("replays what an agent known only from the welcome emitted while the client was away", async () => {
+    const { url, token } = await startService();
+    // Cliente 1 cria o agente e recebe os eventos de um turno.
+    const first = newClient(url, token);
+    const events: EventEnvelope[] = [];
+    first.on("event", (e) => events.push(e));
+    await first.connect();
+    const agent = await first.request<AgentSummary>(create);
+    /** Um turno inteiro: termina com turn_end e depois o estado idle, e daí em diante o agente fica quieto. */
+    const turn = async (text: string): Promise<number[]> => {
+      const start = events.length;
+      await first.request({ type: "agent.send", agentId: agent.agentId, text });
+      await until(() => {
+        const mine = events.slice(start);
+        const end = mine.findIndex((e) => e.event.type === "turn_end");
+        return end >= 0 && mine.slice(end).some((e) => e.event.type === "state" && e.event.state === "idle");
+      });
+      return events.slice(start).map((e) => e.seq);
+    };
+    await turn("oi");
+
+    // Cliente 2, novo, com o mapa vazio: o agente ele só conhece pelo welcome, e nada chega ao vivo.
+    const cursors = new Map<string, number>();
+    const second = newClient(url, token, cursors);
+    const live: number[] = [];
+    second.on("event", (e) => live.push(e.seq));
+    const welcome = await second.connect();
+    const lastSeq = welcome.find((a) => a.agentId === agent.agentId)!.lastSeq;
+    expect(lastSeq).toBe(events[events.length - 1]!.seq);
+    expect(cursors.get(agent.agentId)).toBe(lastSeq);
+    const closed = new Promise<void>((resolve) => second.on("closed", () => resolve()));
+    second.close();
+    await closed;
+    expect(live).toEqual([]);
+
+    // O agente emite enquanto o cliente 2 está fora.
+    const missed = await turn("de novo");
+    expect(missed[0]).toBe(lastSeq + 1);
+
+    // A volta: cliente novo, o mesmo mapa. Tudo o que foi perdido chega, sem buraco e sem repetição.
+    const third = newClient(url, token, cursors);
+    const replayed: number[] = [];
+    third.on("event", (e) => {
+      if (e.agentId === agent.agentId) replayed.push(e.seq);
+    });
+    await third.connect();
+    await until(() => replayed.length >= missed.length, 2000);
+    await new Promise((r) => setTimeout(r, 30));
+    expect(replayed).toEqual(missed);
+    expect(cursors.get(agent.agentId)).toBe(missed[missed.length - 1]);
+  });
+
   it("request times out", async () => {
     const url = await fakeServer(() => {});
     const client = newClient(url, "t", new Map(), 50);

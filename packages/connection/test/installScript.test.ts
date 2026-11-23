@@ -398,6 +398,58 @@ describe.skipIf(!usable)('install.sh', () => {
     expect(readFileSync(join(sb.base, 'service', 'app.old', 'package.json'), 'utf8')).toContain(V1);
   }, 120_000);
 
+  it('an update stops the registered service that runs the private Node before swapping the folders', async () => {
+    const sb = sandbox();
+    preinstall(sb, V1);
+    const ours = await startProcess(sb, ['node', 'service.mjs']);
+    await waitFor(() => registeredPid(sb) === ours.pid);
+    const r = install(sb, [V2], { input: packages[V2] });
+    expect(lines(join(sb.fake, 'terms'))).toEqual([`${ours.pid} antes`]);
+    expect(await exitedWithin(ours.child, 10_000)).toBe(true);
+    expect(r.code, r.stdout).toBe(0);
+    expect(statusOf(r.stdout)).toMatchObject({ running: true, installedVersion: V2 });
+    expect(lines(join(sb.fake, 'launches'))).toHaveLength(1);
+    expect(registeredPid(sb)).not.toBe(ours.pid);
+  }, 120_000);
+
+  it('an update refuses to replace a registered service that runs another Node', async () => {
+    const sb = sandbox();
+    preinstall(sb, V1);
+    // Iniciado à mão com um Node fora de "$BASE/runtime": passa na checagem de identidade, mas a varredura (pelo
+    // executável) não o vê. Parar só o resto e trocar as pastas deixaria duas instâncias nos mesmos dados.
+    const other = await startProcess(sb, ['node', 'service.mjs'], { program: 'outside' });
+    await waitFor(() => registeredPid(sb) === other.pid);
+    const r = install(sb, [V2], { input: packages[V2] });
+    expect(r.code, r.stdout).toBe(4);
+    expect(r.stdout).toBe(
+      'ESCRITORIO_ERROR install_failed o serviço em execução não usa o Node do Escritório IA; pare-o manualmente antes de atualizar\n',
+    );
+    // Nenhum sinal, nenhuma troca de pastas, nenhuma segunda instância; o server.json continua o dele.
+    expect(lines(join(sb.fake, 'terms'))).toEqual([]);
+    await settle();
+    expect(running(other.child), other.pid).toBe(true);
+    expect(readFileSync(join(sb.app, 'package.json'), 'utf8')).toContain(V1);
+    expect(existsSync(join(sb.base, 'service', 'app.old'))).toBe(false);
+    expect(lines(join(sb.fake, 'launches'))).toEqual([]);
+    expect(registeredPid(sb)).toBe(other.pid);
+  }, 120_000);
+
+  it('--start-only never launches over a registered service that runs another Node', async () => {
+    const sb = sandbox();
+    preinstall(sb, V1);
+    const other = await startProcess(sb, ['node', 'service.mjs'], { program: 'outside' });
+    await waitFor(() => registeredPid(sb) === other.pid);
+    const r = install(sb, ['--start-only']);
+    expect(r.code, r.stdout).toBe(0);
+    expect(statusOf(r.stdout)).toMatchObject({ running: true, installedVersion: V1 });
+    expect(statusOf(r.stdout).server).toEqual({ port: 45678, token: TOKEN, serviceVersion: V1 });
+    expect(lines(join(sb.fake, 'launches'))).toEqual([]);
+    expect(registeredPid(sb)).toBe(other.pid);
+    expect(lines(join(sb.fake, 'terms'))).toEqual([]);
+    await settle();
+    expect(running(other.child), other.pid).toBe(true);
+  }, 120_000);
+
   /** Processos na pasta do app que não são o serviço: um `node service.mjs` de outro Node (fora de
    *  "$BASE/runtime"), e, com o binário do runtime, um vim e um node com outro argv, mais um shell. O do vim fica
    *  com o pid do server.json velho (o número passou a ele). */

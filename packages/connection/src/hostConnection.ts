@@ -27,6 +27,8 @@ const BUSY: readonly HostState[] = ["connecting", "installing", "tunneling", "co
 const MSG_NEEDS_PASSWORD = "Digite a senha do servidor.";
 const MSG_AUTH_REQUIRED = "Senha recusada pelo servidor. Digite a senha novamente.";
 const MSG_HOST_KEY_CHANGED = "A identidade do servidor mudou. Confirme antes de continuar.";
+const MSG_AUTH_EXHAUSTED =
+  "O servidor encerrou o login: tentativas de autenticação demais (verifique as chaves carregadas no ssh-agent).";
 const MSG_UNREACHABLE = "Servidor inacessível. Tentando novamente…";
 const MSG_START_FAILED = "O serviço não iniciou no servidor. Tentando novamente…";
 const MSG_LOST = "Conexão perdida. Tentando reconectar…";
@@ -288,6 +290,12 @@ export class HostConnection {
     }
     if (error instanceof SshError && error.kind === "host_key_changed") {
       this.update({ state: "host_key_changed", message: MSG_HOST_KEY_CHANGED });
+      return;
+    }
+    if (error instanceof SshError && error.kind === "auth_exhausted") {
+      // Cada nova tentativa seria mais uma falha de login no servidor compartilhado (fail2ban). A senha nem
+      // chegou a ser testada: fica no cofre.
+      this.update({ state: "error", message: MSG_AUTH_EXHAUSTED });
       return;
     }
     // As mensagens do instalador já vêm em pt-BR, dos nossos scripts (o logTail, com o stderr, não aparece).

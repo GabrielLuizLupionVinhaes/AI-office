@@ -193,7 +193,12 @@ export class ServiceClient {
     this.welcomed = true;
     for (const agent of agents) {
       const cursor = this.cursors.get(agent.agentId);
-      if (cursor !== undefined && cursor > agent.lastSeq) {
+      if (cursor === undefined) {
+        // Um agente que ainda não mandou nada nesta sessão começa no lastSeq do welcome: o hello da reconexão pede
+        // o que ele emitir durante uma queda (o serviço só reenvia aos agentes com cursor). Os eventos ao vivo
+        // chegam com seq > lastSeq.
+        this.cursors.set(agent.agentId, agent.lastSeq);
+      } else if (cursor > agent.lastSeq) {
         this.cursors.set(agent.agentId, agent.lastSeq);
         this.emit("resync", agent.agentId);
       }

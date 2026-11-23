@@ -580,6 +580,34 @@ describe("HostConnection", () => {
     expect(h.conn.status.state).toBe("connected");
   });
 
+  it("treats too many authentication failures as terminal and keeps the password", async () => {
+    // As chaves do ssh-agent esgotaram o MaxAuthTries antes da senha: cada nova tentativa seria mais uma falha de
+    // login no servidor compartilhado (fail2ban), e a senha, que nem foi testada, continua no cofre.
+    const exhausted = () => new SshError("auth_exhausted", "Falha na conexão SSH com o servidor.",
+      "Received disconnect from 203.0.113.5 port 22:2: Too many authentication failures");
+    const onEnsure = harness({ ensure: () => { throw exhausted(); } });
+    const onTunnel = harness({ open: () => { throw exhausted(); } });
+    const message =
+      "O servidor encerrou o login: tentativas de autenticação demais (verifique as chaves carregadas no ssh-agent).";
+
+    for (const h of [onEnsure, onTunnel]) {
+      h.vault.set(HOST, "lembrada", { remember: true });
+      await h.conn.connect();
+      expect(h.conn.status).toMatchObject({ state: "error", message });
+      expect(h.vault.get(HOST)).toBe("lembrada");
+      expect(h.vault.isRemembered(HOST)).toBe(true);
+    }
+    expect(vi.getTimerCount()).toBe(0);
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(onEnsure.ensureCalls.map((c) => c.password)).toEqual(["lembrada"]);
+    expect(onEnsure.openCalls).toHaveLength(0);
+    expect(onEnsure.states()).toEqual(["connecting", "error"]);
+    expect(onTunnel.ensureCalls).toHaveLength(1);
+    expect(onTunnel.openCalls.map((c) => c.password)).toEqual(["lembrada"]);
+    expect(onTunnel.clients).toHaveLength(0);
+    expect(onTunnel.states()).toEqual(["connecting", "tunneling", "error"]);
+  });
+
   it("treats install_failed as terminal", async () => {
     const h = harness({
       ensure: () => {

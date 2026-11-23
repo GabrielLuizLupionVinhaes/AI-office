@@ -387,8 +387,10 @@ export async function main(argv: string[]): Promise<number> {
     }
     return 1;
   }
-  const askpassCmd = installAskpass({ dir: defaultAskpassDir(localAppData), nodeExe: process.execPath, runAsNode: false });
-  const exec = createSshExec({ sshExe: SSH_EXE, knownHostsFile: join(dataDir, 'known_hosts'), askpassCmd });
+  const askpassCmd = installAskpass({ dir: defaultAskpassDir(localAppData), runAsNode: false });
+  const exec = createSshExec({
+    sshExe: SSH_EXE, knownHostsFile: join(dataDir, 'known_hosts'), askpassCmd, askpassNodeExe: process.execPath,
+  });
   const vault = new PasswordVault({
     file: join(dataDir, 'passwords.json'),
     cipher: {
