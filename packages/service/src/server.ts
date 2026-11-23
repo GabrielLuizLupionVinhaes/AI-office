@@ -20,6 +20,7 @@ const BIND_ADDRESS = '127.0.0.1';
 const MAX_PAYLOAD = 1_048_576;
 const DEFAULT_HELLO_TIMEOUT_MS = 5000;
 const POLICY_VIOLATION = 1008;
+const CLOSE_GRACE_MS = 1000; // quanto esperar o par responder ao close; depois o socket é encerrado à força
 
 const digest = (value: string): Buffer => createHash('sha256').update(value, 'utf8').digest();
 
@@ -56,15 +57,18 @@ export async function startServer(deps: ServerDeps): Promise<ServerHandle> {
   const refuse = (ws: WebSocket, code: ErrorCode, message: string): void => {
     send(ws, { type: 'error', code, message });
     ws.close(POLICY_VIOLATION, code);
+    const killer = setTimeout(() => ws.terminate(), CLOSE_GRACE_MS);
+    ws.once('close', () => clearTimeout(killer));
   };
 
   wss.on('connection', (ws) => {
     let unsubscribe: (() => void) | null = null;
     let authenticated = false;
+    let refused = false;
 
     ws.on('error', (error) => log(`[servidor] erro no socket: ${error.message}`));
     const helloTimer = setTimeout(() => {
-      if (!authenticated) refuse(ws, 'unauthorized', 'O hello não chegou a tempo.');
+      if (!authenticated) deny('unauthorized', 'O hello não chegou a tempo.');
     }, helloTimeoutMs);
     ws.on('close', () => {
       clearTimeout(helloTimer);
@@ -72,10 +76,15 @@ export async function startServer(deps: ServerDeps): Promise<ServerHandle> {
       unsubscribe = null;
     });
 
+    const deny = (code: ErrorCode, message: string): void => {
+      refused = true; // a recusa é definitiva: o que chegar depois neste socket é ignorado
+      refuse(ws, code, message);
+    };
+
     const handleHello = (token: string, protocolVersion: number, cursors: Record<string, number>): void => {
-      if (!tokenMatches(expectedDigest, token)) return refuse(ws, 'unauthorized', 'Token inválido.');
+      if (!tokenMatches(expectedDigest, token)) return deny('unauthorized', 'Token inválido.');
       if (protocolVersion !== PROTOCOL_VERSION) {
-        return refuse(ws, 'protocol_mismatch', `Versão do protocolo não suportada (o serviço usa a ${PROTOCOL_VERSION}).`);
+        return deny('protocol_mismatch', `Versão do protocolo não suportada (o serviço usa a ${PROTOCOL_VERSION}).`);
       }
       authenticated = true;
       clearTimeout(helloTimer);
@@ -112,11 +121,12 @@ export async function startServer(deps: ServerDeps): Promise<ServerHandle> {
     };
 
     ws.on('message', (data, isBinary) => {
+      if (refused || ws.readyState !== ws.OPEN) return;
       const raw = decode(data, isBinary);
       const parsed = parseClientMessage(raw);
       if (!authenticated) {
-        if (!parsed.ok) return refuse(ws, 'bad_request', 'Mensagem inicial inválida.');
-        if (parsed.value.type !== 'hello') return refuse(ws, 'unauthorized', 'Envie o hello primeiro.');
+        if (!parsed.ok) return deny('bad_request', 'Mensagem inicial inválida.');
+        if (parsed.value.type !== 'hello') return deny('unauthorized', 'Envie o hello primeiro.');
         return handleHello(parsed.value.token, parsed.value.protocolVersion, parsed.value.cursors);
       }
       if (!parsed.ok) {

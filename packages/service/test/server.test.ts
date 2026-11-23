@@ -257,4 +257,31 @@ describe('server', () => {
     client.ws.close();
     await waitFor(() => subscriptions === 0, 'assinatura removida');
   });
+
+  it('a refused socket cannot authenticate or run requests afterwards', async () => {
+    const { root, server, manager } = await setup();
+    const client = await Client.connect(server.port);
+    // Três quadros de uma vez: hello errado, hello certo e um pedido.
+    client.hello('b'.repeat(64));
+    client.hello();
+    client.send({ type: 'request', id: 'c1', request: { type: 'agent.create', ...newAgent, cwd: root } });
+    expect(await client.waitClosed()).toBe(1008);
+    await sleep(100);
+    expect(manager.list()).toEqual([]);
+    expect(client.messages).toEqual([{ type: 'error', code: 'unauthorized', message: expect.any(String) }]);
+  });
+
+  it('a socket refused for a hello timeout cannot authenticate afterwards', async () => {
+    const { root, server, manager } = await setup({ helloTimeoutMs: 50 });
+    const client = await Client.connect(server.port);
+    await client.waitClosed();
+    // O par ignora o close e segue mandando quadros no socket já recusado.
+    if (client.ws.readyState === WebSocket.OPEN) {
+      client.hello();
+      client.send({ type: 'request', id: 'c1', request: { type: 'agent.create', ...newAgent, cwd: root } });
+      await sleep(100);
+    }
+    expect(manager.list()).toEqual([]);
+    expect(client.messages.filter((m) => m.type !== 'error')).toEqual([]);
+  });
 });
