@@ -62,6 +62,7 @@ export function RoomModal({ isOpen, onClose }: RoomModalProps) {
   const hosts = useHosts();
   const [form, setForm] = useState<RoomForm>(openRoomForm);
   const [passwordFor, setPasswordFor] = useState<string | null>(null);
+  const [typedPath, setTypedPath] = useState('');
 
   const host = hosts.find((h) => h.alias === form.alias);
   const step = roomHostStep(host);
@@ -72,6 +73,7 @@ export function RoomModal({ isOpen, onClose }: RoomModalProps) {
     if (!isOpen) return;
     setForm(openRoomForm());
     setPasswordFor(null);
+    setTypedPath('');
   }, [isOpen]);
   // O servidor deixou de pedir senha (conectou ou falhou de outro jeito): fecha o diálogo.
   useEffect(() => {
@@ -126,6 +128,20 @@ export function RoomModal({ isOpen, onClose }: RoomModalProps) {
             {connected && (
               <FolderBrowser hostAlias={form.alias} user={host?.user ?? null} onUse={choosePath} />
             )}
+            {/* Digitar caminho: só texto, nunca conecta (o navegador acima só aparece com o servidor conectado). */}
+            <div className="flex items-center gap-4">
+              <input
+                type="text"
+                aria-label="Digitar caminho"
+                placeholder="Digitar caminho, ex.: /home/ana/projeto"
+                value={typedPath}
+                onChange={(e) => setTypedPath(e.target.value)}
+                className="flex-1 min-w-0 text-sm py-2 px-4 bg-bg border-2 border-border rounded-none text-text"
+              />
+              <Button size="sm" onClick={() => setForm((f) => modal.typePath(f, typedPath))}>
+                Usar caminho
+              </Button>
+            </div>
           </div>
           <label className="flex flex-col gap-2 text-xs text-text-muted">
             Nome

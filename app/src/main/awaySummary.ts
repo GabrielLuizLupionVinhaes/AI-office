@@ -27,12 +27,12 @@ export function summarizeAway(
   return finished === 0 && waiting === 0 ? null : { finished, waiting };
 }
 
-/** `Enquanto você estava fora: <n> terminaram, <m> esperam você.`, só com as partes maiores que zero. */
+/** `Enquanto você estava fora: <n> terminaram, <m> esperam você.` (singular para 1: `1 terminou`, `1 espera você`), só com as partes maiores que zero. */
 export function awayText(counts: AwayCounts | null): string | null {
   if (!counts) return null;
   const parts: string[] = [];
-  if (counts.finished > 0) parts.push(`${counts.finished} terminaram`);
-  if (counts.waiting > 0) parts.push(`${counts.waiting} esperam você`);
+  if (counts.finished > 0) parts.push(counts.finished === 1 ? '1 terminou' : `${counts.finished} terminaram`);
+  if (counts.waiting > 0) parts.push(counts.waiting === 1 ? '1 espera você' : `${counts.waiting} esperam você`);
   return parts.length === 0 ? null : `Enquanto você estava fora: ${parts.join(', ')}.`;
 }
 

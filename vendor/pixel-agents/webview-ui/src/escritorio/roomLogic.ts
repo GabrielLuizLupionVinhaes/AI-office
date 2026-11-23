@@ -67,11 +67,30 @@ export async function connectRoomHost(api: EscritorioApi, host: HostView | undef
   }
 }
 
+export const ABSOLUTE_PATH_ERROR = 'Digite um caminho absoluto, começando com /.';
+
+/** O serviço só aceita caminho absoluto do servidor (POSIX): começa com `/`, sem caracteres de controle. */
+export function isAbsoluteRemotePath(p: string): boolean {
+  // eslint-disable-next-line no-control-regex
+  return p.trim().startsWith('/') && !/[\u0000-\u001f\u007f]/.test(p);
+}
+
+/**
+ * `Digitar caminho`: usa o texto como pasta da sala (sem barras no fim) e sugere o nome. Só texto: nada aqui
+ * conecta nem fala com a API. Um caminho relativo deixa a pasta como estava e mostra o erro.
+ */
+export function typeRoomPath(form: RoomForm, typed: string): RoomForm {
+  if (!isAbsoluteRemotePath(typed)) return { ...form, error: ABSOLUTE_PATH_ERROR };
+  const path = typed.trim().replace(/\/+$/, '') || '/';
+  return { ...form, path, name: form.nameTouched ? form.name : defaultRoomName(path), error: null };
+}
+
 /** O que o modal faz com a API: abrir e escolher nunca a usam; só `connect` (o botão) conecta. */
 export function createRoomModalController(api: EscritorioApi) {
   return {
     open: (): RoomForm => openRoomForm(),
     select: (form: RoomForm, alias: string): RoomForm => selectRoomHost(form, alias),
+    typePath: (form: RoomForm, typed: string): RoomForm => typeRoomPath(form, typed),
     connect: (host: HostView | undefined): Promise<void> => connectRoomHost(api, host),
   };
 }
@@ -134,6 +153,7 @@ export async function saveRoom(
   const name = input.name.trim();
   if (!input.hostAlias) return { ok: false, error: 'Escolha um servidor.' };
   if (!input.path) return { ok: false, error: 'Escolha uma pasta.' };
+  if (!isAbsoluteRemotePath(input.path)) return { ok: false, error: ABSOLUTE_PATH_ERROR };
   if (!name) return { ok: false, error: 'Dê um nome à sala.' };
   try {
     await api.rooms.add({ hostAlias: input.hostAlias, path: input.path, name });

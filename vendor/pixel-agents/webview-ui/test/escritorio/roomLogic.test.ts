@@ -6,6 +6,7 @@ import {
   connectRoomHost,
   createRoomModalController,
   defaultRoomName,
+  isAbsoluteRemotePath,
   loadStartListing,
   openRoomForm,
   ROOM_HOST_PLACEHOLDER,
@@ -178,5 +179,40 @@ describe('nova sala: nunca conecta sozinha (servidores compartilhados)', () => {
     const api = { hosts: { connect } } as unknown as EscritorioApi;
     await expect(connectRoomHost(api, hosts[1])).resolves.toBeUndefined();
     expect(connect).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('digitar caminho', () => {
+  it('só aceita caminho absoluto (começa com /)', () => {
+    expect(isAbsoluteRemotePath('/srv/app')).toBe(true);
+    expect(isAbsoluteRemotePath('/')).toBe(true);
+    for (const bad of ['', '   ', 'srv/app', '~/app', './app', '../app', 'C:\\app', '/a\u0000b']) {
+      expect(isAbsoluteRemotePath(bad), JSON.stringify(bad)).toBe(false);
+    }
+  });
+
+  it('o caminho digitado preenche a pasta e o nome sugerido, sem conectar', async () => {
+    const connect = vi.fn(async () => {});
+    const api = { hosts: { connect } } as unknown as EscritorioApi;
+    const modal = createRoomModalController(api);
+    let form = modal.select(modal.open(), 'alfa');
+    form = modal.typePath(form, ' /srv/app/ ');
+    expect(form).toMatchObject({ alias: 'alfa', path: '/srv/app', name: 'app', error: null });
+    // O nome digitado pelo usuário fica.
+    form = modal.typePath({ ...form, name: 'meu', nameTouched: true }, '/srv/outro');
+    expect(form).toMatchObject({ path: '/srv/outro', name: 'meu' });
+    // Relativo: erro em pt-BR, a pasta anterior não muda.
+    const bad = modal.typePath(form, 'srv/app');
+    expect(bad).toMatchObject({ path: '/srv/outro', error: 'Digite um caminho absoluto, começando com /.' });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(connect).toHaveBeenCalledTimes(0);
+  });
+
+  it('salvar recusa caminho relativo sem chamar a API', async () => {
+    const add = vi.fn();
+    const api = { rooms: { add } } as unknown as EscritorioApi;
+    const r = await saveRoom(api, { hostAlias: 'v', path: 'srv/app', name: 'a' });
+    expect(r).toEqual({ ok: false, error: 'Digite um caminho absoluto, começando com /.' });
+    expect(add).not.toHaveBeenCalled();
   });
 });

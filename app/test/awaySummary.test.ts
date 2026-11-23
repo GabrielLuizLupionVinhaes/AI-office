@@ -68,7 +68,8 @@ describe('awaySummary', () => {
   });
 
   it('formats only the non-zero parts', () => {
-    expect(awayText({ finished: 3, waiting: 1 })).toBe('Enquanto você estava fora: 3 terminaram, 1 esperam você.');
+    expect(awayText({ finished: 3, waiting: 1 })).toBe('Enquanto você estava fora: 3 terminaram, 1 espera você.');
+    expect(awayText({ finished: 1, waiting: 2 })).toBe('Enquanto você estava fora: 1 terminou, 2 esperam você.');
     expect(awayText({ finished: 2, waiting: 0 })).toBe('Enquanto você estava fora: 2 terminaram.');
     expect(awayText({ finished: 0, waiting: 4 })).toBe('Enquanto você estava fora: 4 esperam você.');
     expect(awayText({ finished: 0, waiting: 0 })).toBeNull();
@@ -134,7 +135,7 @@ describe('awaySummary', () => {
     };
     let finishAuto!: () => void;
     const autoConnected = new Promise<void>((resolve) => { finishAuto = resolve; });
-    const compute = vi.fn(async () => 'Enquanto você estava fora: 1 terminaram.');
+    const compute = vi.fn(async () => 'Enquanto você estava fora: 1 terminou.');
     const show = vi.fn();
 
     watchAway({ hosts, autoConnected, compute, show });
@@ -142,7 +143,7 @@ describe('awaySummary', () => {
     expect(compute).not.toHaveBeenCalled(); // the automatic connection is still running
 
     finishAuto();
-    await vi.waitFor(() => expect(show).toHaveBeenCalledWith('Enquanto você estava fora: 1 terminaram.'));
+    await vi.waitFor(() => expect(show).toHaveBeenCalledWith('Enquanto você estava fora: 1 terminou.'));
     // Once per app start: later connections (a reconnection, another server) show nothing.
     for (const fn of [...changes]) fn([{ status: { state: 'connected' } }]);
     await new Promise((r) => setTimeout(r, 0));
