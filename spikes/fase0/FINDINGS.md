@@ -83,3 +83,29 @@
   `--dangerously-skip-permissions cannot be used with root/sudo privileges for security reasons`.
   → "Pular permissões" não aparece no seletor quando o serviço roda como root.
 - Depois de `q.close()` não sobra processo `claude-agent-sdk` no servidor.
+
+## Task 5 — conversas antigas (`/root/orbit-gabriel`)
+
+- **Correção:** `/root/orbit-gabriel` **é uma worktree git** (branch `dev-gabriel`) do repositório
+  `/root/OrbitSender-OrbitChat`; o `.git` é um arquivo (`gitdir: …/worktrees/orbit-gabriel`), por isso a checagem
+  `[ -d .git ]` de 2026-11-22 disse "não é git". Outras worktrees do mesmo repositório: `orbit-integ`
+  (`dev-integracao`), `orbit-jonas` (`dev-jonas`), `orbit-jonas-devs/blog` — de outras pessoas.
+- **`listSessions({ dir })` inclui as outras worktrees por padrão:** com `dir: '/root/orbit-gabriel'` vieram 50
+  (limite) sessões, 19 de `/root/orbit-gabriel` e 31 de `/root/orbit-jonas`. Com **`includeWorktrees: false`**
+  vieram exatamente as **23** sessões de `/root/orbit-gabriel` (= 23 arquivos `.jsonl` na pasta de histórico).
+  → a lista de importação da sala deve usar `includeWorktrees: false` (não mostrar conversas de outras pessoas).
+- `includeProgrammatic: true` não acrescentou nada: as conversas do VS Code aparecem na lista padrão.
+- Campos de `SDKSessionInfo`: `sessionId, summary, lastModified, fileSize, customTitle, firstPrompt, gitBranch, cwd,
+  tag, createdAt, archived`. `customTitle` traz os nomes dados no VS Code (ex.: "Github", "API EXTERNA").
+- **Históricos grandes:** arquivos de 1,4 MB a **224 MB**. A importação precisa paginar (`getSessionMessages` tem
+  `limit`/`offset`) e mostrar o fim da conversa primeiro.
+- `getSessionMessages` (1,4 MB): 164 mensagens (52 `user`, 112 `assistant`) em 25 ms; chaves `type, uuid, session_id,
+  message, parent_tool_use_id, parent_agent_id, timestamp, origin`. Prompts vindos do VS Code trazem tags de contexto
+  da IDE (ex.: `<ide_opened_file>…`), que o chat do app deve esconder ou formatar.
+- **Cópia (`resume` + `forkSession: true` + `persistSession: false`):** nova `session_id` (≠ original), resposta
+  coerente com a conversa, nenhuma ferramenta usada (plano + `disallowedTools` de escrita/execução + `canUseTool`
+  negando + `maxTurns: 1`), e **nenhum arquivo novo** na pasta de histórico.
+- **Conferência:** 0 arquivos alterados em `/root/orbit-gabriel` desde o marcador, `HISTORY_OK` (todos os `.jsonl`
+  originais idênticos) e 44 entradas na pasta de histórico antes e depois.
+- Para o produto: conversas "continuadas" no app **devem** persistir (sem `persistSession: false`); a cópia sem
+  persistência serve para perguntas rápidas sobre uma conversa sem criar histórico novo.
