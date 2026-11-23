@@ -80,3 +80,26 @@ Já aplicado durante o spike: correção de que `/root/orbit-gabriel` é uma **w
 - **Instalação:** enviar lockfile e usar `npm ci --ignore-scripts` (sem scripts de instalação como root na VPS).
 - **Limpeza:** checagem de processos órfãos ampla (qualquer `node` do app e processos com diretório em
   `~/.escritorio-ia`), não só por nome de arquivo.
+
+## 6. Fase 1 · Plano 1 — smoke do serviço no servidor real (2026-11-23)
+
+Serviço `0.1.0+f96c00e9` publicado em `~/.escritorio-ia/service/app` com `npm ci --omit=dev --ignore-scripts` e o Node próprio.
+
+| Verificação | Resultado |
+|---|---|
+| Início em segundo plano | `start` voltou em 2 s (forma `(setsid nohup … &)`); `state.json` com `pid` e `activeTurns: 0` |
+| `host.info` | `isRoot: true`, SDK `0.3.330`, assinatura `Claude Ultra`, modos `default/acceptEdits/plan/auto` (sem "pular permissões"), 14 modelos |
+| `fs.listDirs /root` | lista `escritorio-ia-teste` e `orbit-gabriel` |
+| `sessions.list /root/orbit-gabriel` | 20 na primeira página, `hasMore: true` (23 no total), só leitura |
+| Permissão | `working → request → waiting → request_resolved (allowed) → working → turn_end success`; `smoke.txt` = `ok` |
+| Troca de modelo | resposta seguinte com `model: claude-sonnet-5-5` |
+| Duas mensagens ao mesmo tempo | as duas concluídas; agente termina `idle` (confirma o fim de atividade pelo `idle` do SDK) |
+| Parar | aviso `interrupted`, `turn_end` `error_during_execution`, agente `idle` |
+| Reinício do serviço | `stop` seguro (processo vivo e de fato o serviço), novo `pid`; agente `sleeping`; a próxima mensagem retomou a sessão e respondeu `smoke.txt` |
+| Limpeza | agente fechado, serviço parado, `smoke.txt` apagado, 0 processos do serviço e do Claude |
+
+Observações:
+- Rodando as ferramentas pelo Git Bash, o MSYS converte argumentos que parecem caminhos (`/root` → `C:/Program Files/Git/root`); usar `MSYS_NO_PATHCONV=1`. O app não é afetado.
+- A retomada por cursor pela ferramenta `watch` ficou para o teste de queda do Plano 2 (o `watch` só termina com Ctrl+C); ela está coberta pelos testes automáticos e pelo spike.
+- `approve_plan` com troca de modo depois do plano não foi exercitado pela linha de comando; fica para o aceite com o app.
+- `host.info.claudeCodeVersion` ainda vem `null`.
