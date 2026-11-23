@@ -22,6 +22,7 @@ export interface RunServiceOptions {
 const IDLE_TIMEOUT_MS = 1_800_000;
 const HEARTBEAT_MS = 10_000;
 const HISTORY_IMPORT_LIMIT = 200;
+const PRIVATE_DIR = 0o700; // servidor compartilhado: conversas, registro e token só para o dono
 
 function pidAlive(pid: unknown): boolean {
   if (typeof pid !== 'number' || !Number.isInteger(pid) || pid <= 0) return false;
@@ -67,7 +68,8 @@ export async function runService(opts: RunServiceOptions): Promise<{ port: numbe
   const serviceDir = path.join(opts.home, 'service');
   const dataDir = path.join(serviceDir, 'data');
   const logsDir = path.join(serviceDir, 'logs');
-  for (const dir of [serviceDir, dataDir, logsDir]) fs.mkdirSync(dir, { recursive: true });
+  for (const dir of [serviceDir, dataDir, logsDir]) fs.mkdirSync(dir, { recursive: true, mode: PRIVATE_DIR });
+  fs.chmodSync(serviceDir, PRIVATE_DIR); // também a pasta de uma instalação anterior, criada aberta
 
   const serverFile = path.join(serviceDir, 'server.json');
   const livePid = readRunningPid(serverFile);

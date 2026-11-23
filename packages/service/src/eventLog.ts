@@ -29,7 +29,7 @@ export class EventLog {
 
   append(event: AgentEvent, at: number = Date.now()): EventEnvelope {
     const envelope: EventEnvelope = { agentId: this.agentId, seq: this.lastSeq + 1, at, event };
-    fs.mkdirSync(this.dir, { recursive: true });
+    fs.mkdirSync(this.dir, { recursive: true, mode: 0o700 }); // a conversa só para o dono
     // Se o arquivo terminar sem quebra de linha (linha truncada), começa em nova linha.
     fs.appendFileSync(this.file, this.needsLeadingNewline() ? '\n' : '');
     fs.appendFileSync(this.file, JSON.stringify(envelope) + '\n');

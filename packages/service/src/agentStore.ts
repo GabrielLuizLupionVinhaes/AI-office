@@ -12,7 +12,7 @@ export class AgentStore {
   }
 
   save(records: AgentRecord[]): void {
-    fs.mkdirSync(path.dirname(this.file), { recursive: true });
+    fs.mkdirSync(path.dirname(this.file), { recursive: true, mode: 0o700 }); // a pasta de dados só para o dono
     const tmp = `${this.file}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(records, null, 2));
     fs.renameSync(tmp, this.file);

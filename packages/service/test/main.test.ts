@@ -1,7 +1,9 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import WebSocket from 'ws';
+import { PROTOCOL_VERSION, type AgentSummary, type ClientRequest, type ServiceMessage } from '@escritorio-ia/protocol';
 import { writeJsonAtomic } from '../src/files.js';
 import { AlreadyRunningError, runService, sdkVersion } from '../src/main.js';
 import { createFakeSdk } from './helpers/fakeSdk.js';
@@ -9,6 +11,7 @@ import { createFakeSdk } from './helpers/fakeSdk.js';
 const tmpDirs: string[] = [];
 const stops: Array<() => Promise<void>> = [];
 afterEach(async () => {
+  vi.restoreAllMocks();
   for (const stop of stops.splice(0)) await stop();
   for (const dir of tmpDirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
 });
@@ -23,6 +26,42 @@ async function start(home: string) {
   const service = await runService({ home, sdk: createFakeSdk().sdk, heartbeatMs: 50, isRoot: false });
   stops.push(service.stop);
   return service;
+}
+
+/** Como o app: hello com o token do server.json, cria um agente e manda uma mensagem. Devolve a pasta do agente. */
+async function createAgentAndSend(home: string): Promise<string> {
+  const { port, token } = JSON.parse(fs.readFileSync(path.join(home, 'service', 'server.json'), 'utf8')) as {
+    port: number; token: string;
+  };
+  const ws = new WebSocket(`ws://127.0.0.1:${port}`);
+  const messages: ServiceMessage[] = [];
+  ws.on('message', (data) => messages.push(JSON.parse(String(data)) as ServiceMessage));
+  const request = async (id: string, request: ClientRequest): Promise<unknown> => {
+    ws.send(JSON.stringify({ type: 'request', id, request }));
+    for (let i = 0; i < 600; i++) {
+      const response = messages.find((m) => m.type === 'response' && m.id === id);
+      if (response?.type === 'response') {
+        if (!response.ok) throw new Error(response.error.message);
+        return response.result;
+      }
+      await sleep(5);
+    }
+    throw new Error(`sem resposta para ${request.type}`);
+  };
+  try {
+    await new Promise<void>((resolve, reject) => {
+      ws.once('open', resolve);
+      ws.once('error', reject);
+    });
+    ws.send(JSON.stringify({ type: 'hello', token, protocolVersion: PROTOCOL_VERSION, cursors: {} }));
+    const agent = await request('1', {
+      type: 'agent.create', name: 'A1', cwd: home, model: 'haiku', permissionMode: 'default',
+    }) as AgentSummary;
+    await request('2', { type: 'agent.send', agentId: agent.agentId, text: 'oi' }); // grava o log do agente
+    return path.join(home, 'service', 'data', 'agents', agent.agentId);
+  } finally {
+    ws.terminate();
+  }
 }
 
 describe('writeJsonAtomic', () => {
@@ -88,6 +127,37 @@ describe('runService', () => {
     const service = await start(home);
     const info = JSON.parse(fs.readFileSync(path.join(home, 'service', 'server.json'), 'utf8'));
     expect(info.port).toBe(service.port);
+  });
+
+  it.skipIf(process.platform === 'win32')('keeps the service, data, logs and agent directories private (0700)', async () => {
+    const home = tmp();
+    fs.mkdirSync(path.join(home, 'service'), { mode: 0o755 }); // pasta aberta de uma instalação anterior
+    fs.chmodSync(path.join(home, 'service'), 0o755);
+    await start(home);
+    const agentDir = await createAgentAndSend(home);
+    const service = path.join(home, 'service');
+    for (const dir of [service, path.join(service, 'data'), path.join(service, 'logs'), path.dirname(agentDir), agentDir]) {
+      expect(fs.statSync(dir).mode & 0o777, dir).toBe(0o700);
+    }
+  });
+
+  it('asks for owner-only (0700) service and agent directories, also over an existing install', async () => {
+    const home = tmp();
+    fs.mkdirSync(path.join(home, 'service')); // instalação anterior
+    // O Windows ignora os modos: aqui se confere o modo pedido, em qualquer sistema (o teste acima confere o efeito).
+    const mkdir = vi.spyOn(fs, 'mkdirSync');
+    const chmod = vi.spyOn(fs, 'chmodSync');
+    await start(home);
+    const agentDir = await createAgentAndSend(home);
+
+    const modesAsked = (dir: string) => [...new Set(mkdir.mock.calls
+      .filter(([p]) => path.resolve(String(p)) === dir)
+      .map(([, options]) => (typeof options === 'object' && options !== null ? options.mode : options)))];
+    const service = path.join(home, 'service');
+    for (const dir of [service, path.join(service, 'data'), path.join(service, 'logs'), agentDir]) {
+      expect(modesAsked(dir), dir).toEqual([0o700]);
+    }
+    expect(chmod).toHaveBeenCalledWith(service, 0o700);
   });
 
   it('stop removes server.json', async () => {
