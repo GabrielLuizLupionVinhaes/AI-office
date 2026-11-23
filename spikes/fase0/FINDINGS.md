@@ -52,3 +52,34 @@
 - **`result`:** `subtype: "success"`, `duration_ms` (~0,9–1,7 s), `usage` (com cache), `total_cost_usd` (estimativa,
   mesmo na assinatura), `modelUsage`, `permission_denials`, `num_turns`, `credential_expires_at`, `queued_turn_count`.
 - Tempo até o `init`: ~0,9 s; primeira conversa completa em ~2,4 s.
+
+## Task 4 — controles do chat
+
+- **Estados da sessão** (`CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS=1`): mensagens `system/session_state_changed` com
+  `state` = `running` → `requires_action` (pedido de permissão/pergunta pendente) → `running` → `idle` (fim do turno).
+  É o sinal direto para animar o bonequinho. Também aparecem `system/status` e `system/thinking_tokens`.
+- **`canUseTool(toolName, input, options)`** — `options` traz `suggestions` (PermissionUpdate[]), `displayName`,
+  `description`, `toolUseID`, `requestId`, às vezes `blockedPath` e `requiresUserInteraction: true` (perguntas/plano).
+  - Write: `input = { file_path, content }`, sugestão `{ type: 'setMode', mode: 'acceptEdits', destination: 'session' }`.
+  - Bash: `input = { command, description }`, sugestões `addRules` com `destination: 'localSettings'` (gravaria regra no
+    `.claude/settings.local.json` do projeto, como o "sempre permitir" do VS Code), `addDirectories` e `setMode`.
+  - `{ behavior: 'allow', updatedInput }` executa; `{ behavior: 'deny', message }` vira `tool_result` com `is_error`
+    e a mensagem, e o `result` lista a negação em `permission_denials`.
+  - Com o prompt genérico "crie o arquivo…", o Haiku escolheu **Bash** (`printf > arquivo`) em vez de Write.
+- **`AskUserQuestion`:** `input = { questions: [{ question, header, multiSelect, options: [{ label, description }] }] }`.
+  Responder com `{ behavior: 'allow', updatedInput: { ...input, answers: { [question]: '<label>' } } }` — o Claude
+  recebe a escolha ("Você escolheu verde").
+- **Plano:** `setPermissionMode('plan')` funciona. O Claude Code **trocou o modelo para `claude-sonnet-5-5`** no modo
+  Plano (sessão estava em Haiku), rodou um Bash só de leitura sem pedir permissão, e **gravou o plano em
+  `~/.claude/plans/<nome>.md`** sem pedir permissão (comportamento padrão do Claude Code, igual ao VS Code).
+  `ExitPlanMode` chega ao `canUseTool` com `input = { plan, planFilePath }`; negar com mensagem mantém tudo como
+  estava. O arquivo de plano criado pelo teste foi apagado depois.
+- **Modelo:** `setModel('sonnet')` no meio da sessão → próxima resposta com `message.model = claude-sonnet-5-5`,
+  mesma `session_id`. A UI deve mostrar o modelo real por mensagem (o modo Plano pode trocá-lo).
+- **Modo:** `setPermissionMode('acceptEdits')` → edição feita sem chamar `canUseTool`.
+- **Parar:** `interrupt()` devolve `{ still_queued: [] }`; o turno termina com `result.subtype = error_during_execution`,
+  `terminal_reason = aborted_streaming`; a próxima mensagem segue na mesma sessão normalmente.
+- **Root:** `bypassPermissions` + `allowDangerouslySkipPermissions` falha na hora:
+  `--dangerously-skip-permissions cannot be used with root/sudo privileges for security reasons`.
+  → "Pular permissões" não aparece no seletor quando o serviço roda como root.
+- Depois de `q.close()` não sobra processo `claude-agent-sdk` no servidor.
