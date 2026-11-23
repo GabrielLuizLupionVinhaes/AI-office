@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 
-import { isAllowedNavigation, routeNavigation, routeWindowOpen } from '../src/main/navigation.js';
+import {
+  allowFrameNavigation, allowWebPermission, isAllowedNavigation, OFFICE_CSP, officeResponseHeaders, routeNavigation,
+  routeWindowOpen,
+} from '../src/main/navigation.js';
 
 const origin = 'http://127.0.0.1:51234';
 
@@ -43,5 +46,57 @@ describe('navigation', () => {
     expect(opened).toEqual([
       'https://docs.example.com/a?b=1', 'http://example.com/', 'https://github.com/pixel-agents-hq/pixel-agents',
     ]);
+  });
+  it('the office gets a strict CSP and other responses are left alone', () => {
+    const directives = new Map(OFFICE_CSP.split(';').map((d) => {
+      const [name, ...values] = d.trim().split(/\s+/);
+      return [name!, values] as const;
+    }));
+    expect(directives.get('default-src')).toEqual(["'self'"]);
+    expect(directives.get('script-src')).toEqual(["'self'"]); // no inline scripts, no eval
+    expect(directives.get('style-src')).toEqual(["'self'", "'unsafe-inline'"]);
+    expect(directives.get('img-src')).toEqual(["'self'", 'data:', 'blob:']);
+    expect(directives.get('font-src')).toEqual(["'self'", 'data:']);
+    expect(directives.get('connect-src')).toEqual(["'self'", 'ws://127.0.0.1:*']);
+    expect(directives.get('worker-src')).toEqual(["'self'", 'blob:']); // the vendor music clock
+    expect(directives.get('object-src')).toEqual(["'none'"]);
+    expect(directives.get('base-uri')).toEqual(["'none'"]);
+    expect(directives.get('frame-ancestors')).toEqual(["'none'"]);
+    expect(OFFICE_CSP).not.toMatch(/unsafe-eval|https?:|\*\s|;\s*\*/);
+
+    // Office responses (page, assets, API) get it, replacing any CSP the server sent; other headers stay.
+    const headers = { 'content-type': ['text/html'], 'Content-Security-Policy': ["default-src *"], 'X-A': ['1'] };
+    for (const url of [`${origin}/?token=${'a'.repeat(64)}`, `${origin}/assets/index.js`, `${origin}/ws?token=x`]) {
+      expect(officeResponseHeaders(url, headers, origin), url).toEqual({
+        'content-type': ['text/html'], 'X-A': ['1'], 'Content-Security-Policy': [OFFICE_CSP],
+      });
+    }
+    expect(officeResponseHeaders(`${origin}/`, undefined, origin)).toEqual({ 'Content-Security-Policy': [OFFICE_CSP] });
+    // Anything else is not touched.
+    for (const url of ['https://example.com/', 'http://127.0.0.1:51235/', 'devtools://devtools/x', 'not a url']) {
+      expect(officeResponseHeaders(url, headers, origin), url).toBeNull();
+    }
+  });
+
+  it('frames only navigate inside the office', () => {
+    // The main frame is decided by will-navigate (which sends web links to the system browser).
+    expect(allowFrameNavigation('https://example.com/', true, origin)).toBe(true);
+    // A subframe stays in the office or does not navigate at all.
+    expect(allowFrameNavigation(`${origin}/assets/x.html`, false, origin)).toBe(true);
+    for (const url of ['https://example.com/', 'http://127.0.0.1:51235/', 'javascript:alert(1)', 'data:text/html,x',
+      'file:///C:/x', 'about:blank', 'not a url']) {
+      expect(allowFrameNavigation(url, false, origin), url).toBe(false);
+    }
+  });
+
+  it('web permissions are denied except clipboard writes from the office', () => {
+    expect(allowWebPermission('clipboard-sanitized-write', `${origin}/?token=x`, origin)).toBe(true);
+    expect(allowWebPermission('clipboard-sanitized-write', origin, origin)).toBe(true); // check handler: an origin
+    expect(allowWebPermission('clipboard-sanitized-write', 'https://example.com/', origin)).toBe(false);
+    expect(allowWebPermission('clipboard-sanitized-write', undefined, origin)).toBe(false);
+    for (const permission of ['notifications', 'media', 'geolocation', 'clipboard-read', 'fullscreen', 'openExternal',
+      'pointerLock', 'midi', 'hid', 'serial', 'usb', 'unknown']) {
+      expect(allowWebPermission(permission, `${origin}/`, origin), permission).toBe(false);
+    }
   });
 });

@@ -14,7 +14,10 @@ import { listDirectories } from '../../../vendor/pixel-agents/server/src/directo
 import { IPC, type IpcResult } from '../shared/channels.js';
 import { boot, type BootParts, type Booted } from './boot.js';
 import { createIpc, type Ipc } from './ipc.js';
-import { isAllowedNavigation, originOf, routeNavigation, routeWindowOpen } from './navigation.js';
+import {
+  allowFrameNavigation, allowWebPermission, isAllowedNavigation, officeResponseHeaders, originOf, routeNavigation,
+  routeWindowOpen,
+} from './navigation.js';
 import { createNotifier, type NotificationText } from './notifications.js';
 import { resolveAppPaths } from './paths.js';
 import { windowSizeOptions } from './windowOptions.js';
@@ -100,6 +103,10 @@ function createWindow(officeOrigin: string): BrowserWindow {
   window.webContents.on('will-navigate', (event) => {
     if (!routeNavigation(event.url, officeOrigin, openExternal)) event.preventDefault();
   });
+  // Um frame interno (iframe) só navega dentro do escritório; a janela principal é do `will-navigate` acima.
+  window.webContents.on('will-frame-navigate', (details) => {
+    if (!allowFrameNavigation(details.url, details.isMainFrame, officeOrigin)) details.preventDefault();
+  });
   window.webContents.setWindowOpenHandler(({ url }) => routeWindowOpen(url, officeOrigin, openExternal));
   if (!SMOKE) window.once('ready-to-show', () => window.show());
   window.on('closed', () => {
@@ -146,10 +153,18 @@ function createUi(parts: BootParts): void {
   const officeOrigin = originOf(parts.office.url);
   if (!officeOrigin) throw new Error('URL do escritório inválida.');
 
-  session.defaultSession.setPermissionRequestHandler((_contents, permission, callback, details) => {
-    // Só a cópia para a área de transferência, e só pelo escritório; o resto (câmera, avisos da web…) é negado.
-    callback(permission === 'clipboard-sanitized-write' && isAllowedNavigation(details.requestingUrl, officeOrigin));
+  // Antes de a página mostrar texto dos agentes (Plano 3 M7): CSP na origem do escritório e permissões da web
+  // negadas (só a cópia para a área de transferência, pelo escritório; os avisos são do processo principal).
+  const ses = session.defaultSession;
+  ses.webRequest.onHeadersReceived((details, callback) => {
+    const responseHeaders = officeResponseHeaders(details.url, details.responseHeaders, officeOrigin);
+    callback(responseHeaders ? { responseHeaders } : {});
   });
+  ses.setPermissionRequestHandler((_contents, permission, callback, details) => {
+    callback(allowWebPermission(permission, details.requestingUrl, officeOrigin));
+  });
+  ses.setPermissionCheckHandler((_contents, permission, requestingOrigin) =>
+    allowWebPermission(permission, requestingOrigin, officeOrigin));
 
   const notify = createNotifier({
     show: showNotification,
@@ -204,9 +219,14 @@ const PROBE = `(async () => {
   if (!refused) problems.push('chat.request aceitou um pedido malformado');
   api.chat.subscribe({ hostAlias: 'x', agentId: 'y' }, () => {})();
   api.chat.setFocused(null);
+  // A CSP do app chega nas respostas do escritório (o mesmo onHeadersReceived da página).
+  const head = await fetch(location.origin + '/', { method: 'HEAD', cache: 'no-store' });
+  const csp = head.headers.get('content-security-policy') || '';
+  if (!csp.includes("script-src 'self'") || !csp.includes("object-src 'none'")) problems.push('CSP ausente: ' + csp);
   const root = document.getElementById('root');
   return {
     problems,
+    csp: csp !== '',
     rooms: Array.isArray(rooms) ? rooms.length : null,
     hosts: Array.isArray(hosts) ? hosts.length : null,
     rendered: root ? root.childElementCount : 0,
@@ -214,7 +234,9 @@ const PROBE = `(async () => {
   };
 })()`;
 
-interface ProbeResult { problems: string[]; rooms?: number | null; hosts?: number | null; rendered?: number; canvas?: number }
+interface ProbeResult {
+  problems: string[]; rooms?: number | null; hosts?: number | null; rendered?: number; canvas?: number; csp?: boolean;
+}
 
 function watchSmoke(window: BrowserWindow, officeOrigin: string): void {
   const consoleErrors: string[] = [];
@@ -255,6 +277,8 @@ function watchSmoke(window: BrowserWindow, officeOrigin: string): void {
           smokeLine(`SMOKE_PROBE ${JSON.stringify({ ...result, title: window.getTitle(), visible: window.isVisible() })}`);
           const problems = [...result.problems];
           if (window.isVisible()) problems.push('a janela ficou visível');
+          const blocked = consoleErrors.filter((message) => /Content Security Policy/i.test(message));
+          if (blocked.length > 0) problems.push(`${blocked.length} violação(ões) de CSP no console`);
           if (problems.length > 0) finish(`SMOKE_FAIL ${problems.join('; ')}`, 1);
           else finish(`SMOKE_OK ${officeOrigin}/`, 0);
         },
