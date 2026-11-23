@@ -144,21 +144,43 @@ describe('remote scripts', () => {
     expect(install).toContain('if [ "$(runtime_version)" = "$NODE_VERSION" ]; then');
   });
 
-  it('install.sh bounds every download and keeps wget state under "$BASE"', () => {
+  it('install.sh bounds every download and keeps curl and wget state under "$BASE"', () => {
     const code = codeLines(readRemoteScript('install.sh'));
-    // Um download parado seguraria a trava da instalação para sempre.
+    // Um download parado seguraria a trava da instalação para sempre. O -q (primeiro argumento) faz o curl
+    // ignorar o ~/.curlrc do root, que todos editam: --hsts, --cookie-jar ou --trace gravariam fora de "$BASE".
     const curls = code.filter((line) => /\bcurl -/.test(line));
     expect(curls).toHaveLength(2);
     for (const line of curls) {
-      expect(line).toContain('curl -fsSL --connect-timeout 30 --max-time 900 --speed-limit 1024 --speed-time 60 -o "$BASE/tmp/');
+      expect(line).toContain('curl -q -fsSL --connect-timeout 30 --max-time 900 --speed-limit 1024 --speed-time 60 -o "$BASE/tmp/');
     }
-    // O wget grava o ~/.wget-hsts (o nodejs.org manda HSTS): com HOME em "$BASE/tmp" ele fica na pasta do app.
+    // O wget grava o HSTS (o nodejs.org manda HSTS) no ~/.wget-hsts; o Wget2, em $XDG_DATA_HOME/wget.
     const wgets = code.filter((line) => /\bwget -/.test(line));
     expect(wgets).toHaveLength(2);
-    for (const line of wgets) expect(line).toMatch(/^\s*HOME="\$BASE\/tmp" wget --timeout=30 --tries=2 -qO "\$BASE\/tmp\//);
+    for (const line of wgets) {
+      expect(line).toMatch(/^\s*HOME="\$BASE\/tmp" XDG_DATA_HOME="\$BASE\/tmp" wget --timeout=30 --tries=2 -qO "\$BASE\/tmp\//);
+    }
     expect(code.filter((line) => /\bnpm ci --/.test(line))).toEqual([
       expect.stringContaining('npm ci --omit=dev --ignore-scripts --no-audit --no-fund --loglevel=error --fetch-timeout=60000 --fetch-retries=2)'),
     ]);
+  });
+
+  it("install.sh scans /proc by program name without touching other processes' folders", () => {
+    const install = readRemoteScript('install.sh');
+    const start = install.indexOf('scan_service_pids() {');
+    expect(start).toBeGreaterThan(-1);
+    const scan = install.slice(start, install.indexOf('\n}\n', start));
+    // Nada de stat ou -ef no cwd de outro processo: numa montagem parada (NFS, sshfs) isso travaria, com a trava
+    // da instalação na mão. A varredura nem cita o cwd: ele só é comparado pelo readlink, na checagem completa.
+    expect(scan).not.toContain('cwd');
+    expect(codeLines(install).join('\n')).not.toMatch(/\s-ef\s/);
+    // O nome do programa (comm) vem antes de qualquer leitura do cmdline, que pega a memória do processo.
+    expect(scan).toContain('IFS= read -r name 2>/dev/null < "$entry/comm"');
+    expect(scan).not.toContain('cmdline');
+    const nameCheck = scan.indexOf('[ "$name" = node ] || continue');
+    expect(nameCheck).toBeGreaterThan(-1);
+    expect(nameCheck).toBeLessThan(scan.indexOf('is_our_service'));
+    const block = commonBlock(install);
+    expect(block.indexOf('readlink "/proc/$pid/cwd"')).toBeLessThan(block.indexOf('"/proc/$pid/cmdline"'));
   });
 
   it('install.sh starts the service in a subshell with setsid nohup and stdin from /dev/null', () => {
@@ -314,8 +336,8 @@ describe('remote scripts', () => {
     if (!bashSees(home, true)) context.skip();
     writeFileSync(join(app, 'package.json'), '{\n  "name": "escritorio-ia-service",\n  "version": "0.1.0+abcdef12"\n}\n');
     writeFileSync(join(dir, '.escritorio-ia', 'service', 'state.json'), '{"pid":1,"activeTurns":2,"agents":1}');
-    // O "service.mjs" dos processos de teste: anota o pid e fica vivo lendo o stdin (sem filhos).
-    for (const folder of [app, elsewhere]) writeFileSync(join(folder, 'service.mjs'), 'echo $$ > "$PIDFILE"; read -r _\n');
+    // O "service.mjs" dos processos de teste: anota o pid e fica vivo lendo o stdin (sem filhos), no máximo 60 s.
+    for (const folder of [app, elsewhere]) writeFileSync(join(folder, 'service.mjs'), 'echo $$ > "$PIDFILE"; read -r -t 60 _\n');
 
     /** Um bash com exatamente o argv dado (exec -a) na pasta dada; devolve o pid dele. */
     async function program(argv: string[], cwd: string): Promise<{ pid: string; child: ChildProcess }> {
@@ -340,7 +362,7 @@ describe('remote scripts', () => {
     const notInApp = await program(['node', 'service.mjs'], elsewhere); // o argv certo, mas em outra pasta
     const vim = await program(['vim', 'service.mjs'], app); // um editor aberto na pasta do app
     const extraArgs = await program(['node', '--norc', 'service.mjs'], app); // outro argv de node
-    const shell = await program(['bash', '-c', 'echo $$ > "$PIDFILE"; read -r _', 'service.mjs'], app);
+    const shell = await program(['bash', '-c', 'echo $$ > "$PIDFILE"; read -r -t 60 _', 'service.mjs'], app);
     const ours = await program(['node', 'service.mjs'], app);
     const oursWithPaths = await program(['/usr/local/bin/node', `${app.replaceAll('\\', '/')}/service.mjs`], app);
 

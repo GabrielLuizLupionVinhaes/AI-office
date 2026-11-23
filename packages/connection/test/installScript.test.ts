@@ -6,9 +6,11 @@ import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { buildServiceBundle, NODE_VERSION, parseStatusOutput, readRemoteScript, type RemoteStatus } from '../src/bundle.js';
 
-// Roda o install.sh de verdade num HOME temporário: uname, ldd, setsid e curl são stubs, o Node e o npm são
-// falsos e o serviço falso é um bash com o argv do serviço de verdade (`node service.mjs`, via exec -a). Nada
-// sai da pasta temporária e nada usa a rede: os proxies apontam para uma porta morta caso algo escape dos stubs.
+// Roda o install.sh de verdade num HOME temporário: uname, ldd, setsid e curl são stubs e o Node e o npm são
+// falsos. O serviço falso é uma cópia do bash chamada node, com o argv do serviço de verdade (`node service.mjs`,
+// via exec -a): o kernel o vê com o nome "node". Nada sai da pasta temporária e nada usa a rede (os proxies
+// apontam para uma porta morta caso algo escape dos stubs). Todo processo falso sai sozinho em uns 60 s, e o
+// teste só mata o que ele mesmo criou.
 
 const V1 = '0.1.0+aaaa1111';
 const V2 = '0.1.0+bbbb2222';
@@ -42,7 +44,7 @@ const FAKE_NODE = [
   `if [ "$#" -eq 1 ] && [ "$1" = -v ]; then echo '${NODE_VERSION}'; exit 0; fi`,
   'if [ "$#" -eq 1 ] && [ "$1" = service.mjs ]; then',
   '  echo "$$" >> "$FAKE_DIR/launches"',
-  '  exec -a node bash service.mjs',
+  '  exec -a node "$FAKE_NODE_BIN" service.mjs',
   'fi',
   'echo "node falso: $*" >&2',
   'exit 1',
@@ -58,7 +60,7 @@ const FAKE_NPM = [
 ].join('\n');
 
 // Roda como "node service.mjs" na pasta do app; grava o server.json depois de FAKE_REGISTER_DELAY segundos
-// (ou nunca) e, no TERM, anota se a troca das pastas já tinha acontecido.
+// (ou nunca), anota no TERM se a troca das pastas já tinha acontecido e sai sozinho em uns 60 s.
 const FAKE_SERVICE = [
   'S="$HOME/.escritorio-ia/service"',
   'echo "$$" >> "$FAKE_DIR/started"',
@@ -71,7 +73,7 @@ const FAKE_SERVICE = [
   '}',
   'trap on_term TERM',
   'ticks=0',
-  'while :; do',
+  'while [ "$ticks" -lt 300 ]; do',
   '  if [ "$FAKE_REGISTER_DELAY" != never ] && [ "$ticks" -eq "$((FAKE_REGISTER_DELAY * 5))" ]; then',
   `    printf '{"pid":%s,"port":45678,"token":"%s","serviceVersion":"%s","protocolVersion":1}' "$$" "$FAKE_TOKEN" "$ver" > "$S/.server.tmp"`,
   '    mv "$S/.server.tmp" "$S/server.json"',
@@ -80,6 +82,24 @@ const FAKE_SERVICE = [
   '  ticks=$((ticks + 1))',
   'done',
   '',
+].join('\n');
+
+// Um shell qualquer com um argumento service.mjs na pasta do app; também sai sozinho em 60 s.
+const SHELL_DECOY = 'echo $$ >> "$FAKE_DIR/started"; end=$((SECONDS + 60)); while [ "$SECONDS" -lt "$end" ]; do sleep 0.2; done';
+
+// Para cada pid, só se ele ainda roda numa pasta do sandbox ($1; o número pode ter passado a outro programa):
+// "list" o imprime e "kill" o mata. O cwd vem do readlink, sem stat na pasta do processo.
+const OWNED = [
+  'root="$1"; mode="$2"; shift 2',
+  'for pid in "$@"; do',
+  '  cwd="$(readlink "/proc/$pid/cwd" 2>/dev/null)" || continue',
+  '  case "$cwd" in',
+  '    "$root"/*)',
+  '      if [ "$mode" = kill ]; then kill -9 "$pid" 2>/dev/null; fi',
+  '      echo "$pid" ;;',
+  '  esac',
+  'done',
+  'exit 0',
 ].join('\n');
 
 const STUBS: Record<string, string> = {
@@ -127,13 +147,34 @@ async function waitFor(condition: () => boolean, ms = 15_000): Promise<void> {
   }
 }
 
-function alive(pid: string): boolean {
-  return spawnSync('bash', ['-c', 'kill -0 "$1" 2>/dev/null', '_', pid]).status === 0;
+/** Se o filho ainda roda, pelo handle: depois de colhido, o Node nunca mais sinaliza aquele pid. */
+function running(child: ChildProcess): boolean {
+  return child.exitCode === null && child.signalCode === null;
 }
+
+/** Se o filho saiu (e foi colhido) em até `ms`: no Linux, um zumbi ainda responde a kill -0. */
+function exitedWithin(child: ChildProcess, ms: number): Promise<boolean> {
+  if (!running(child)) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(false), ms);
+    child.once('exit', () => {
+      clearTimeout(timer);
+      resolve(true);
+    });
+  });
+}
+
+/** Deixa o Node colher um filho que tenha morrido enquanto o teste estava bloqueado no spawnSync. */
+function settle(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 300));
+}
+
+interface Tracked { pid: string; child: ChildProcess }
 
 describe.skipIf(!usable)('install.sh', () => {
   let shared = '';
   let sharedView = '';
+  let nodeBin = '';
   const packages: Record<string, Buffer> = {};
 
   beforeAll(() => {
@@ -141,6 +182,13 @@ describe.skipIf(!usable)('install.sh', () => {
     sharedView = bashView(shared)!;
     mkdirSync(join(shared, 'stubs'));
     for (const [name, text] of Object.entries(STUBS)) writeExecutable(join(shared, 'stubs', name), text);
+
+    // Uma cópia do bash chamada node (node.exe no Windows): o kernel, e o Cygwin, a veem com o nome "node".
+    mkdirSync(join(shared, 'nodebin'));
+    const copied = spawnSync('bash', ['-c', 'cp "$(command -v bash)" "$1"', '_',
+      `${sharedView}/nodebin/${process.platform === 'win32' ? 'node.exe' : 'node'}`]);
+    expect(copied.status).toBe(0);
+    nodeBin = `${sharedView}/nodebin/node`;
 
     // O tar.xz "oficial" do Node falso e um SHASUMS256.txt certo (good) e outro adulterado (bad).
     mkdirSync(join(shared, 'nodesrc', NODE_FOLDER, 'bin'), { recursive: true });
@@ -178,18 +226,27 @@ describe.skipIf(!usable)('install.sh', () => {
   });
 
   interface Sandbox {
-    root: string; base: string; app: string; fake: string; view: { home: string; fake: string };
+    root: string; base: string; app: string; fake: string; view: { root: string; home: string; fake: string };
     children: ChildProcess[];
   }
   let sandboxes: Sandbox[] = [];
 
+  /** Os pids anotados que ainda rodam numa pasta deste sandbox; com `kill`, também os mata. */
+  function owned(sb: Sandbox, mode: 'list' | 'kill', pids: string[]): string[] {
+    if (pids.length === 0) return [];
+    const r = spawnSync('bash', ['-c', OWNED, '_', sb.view.root, mode, ...pids], { encoding: 'utf8' });
+    return r.stdout.split('\n').filter((line) => line !== '');
+  }
+
   afterEach(async () => {
     for (const sb of sandboxes) {
-      // Só os processos que este teste criou: os pids que o serviço falso e os decoys anotaram.
-      const pids = [...new Set([...lines(join(sb.fake, 'started')), ...lines(join(sb.fake, 'launches'))])];
-      if (pids.length > 0) spawnSync('bash', ['-c', 'kill -9 "$@" 2>/dev/null; exit 0', '_', ...pids]);
-      for (const child of sb.children) child.kill();
-      await waitFor(() => pids.every((pid) => !alive(pid)));
+      // Só processos deste teste: os filhos diretos pelo handle, e os que o install.sh lançou (e os pids que os
+      // falsos anotaram) só se ainda rodarem numa pasta deste sandbox.
+      for (const child of sb.children) if (running(child)) child.kill('SIGKILL');
+      const recorded = [...new Set([...lines(join(sb.fake, 'started')), ...lines(join(sb.fake, 'launches'))])];
+      owned(sb, 'kill', recorded);
+      await waitFor(() => owned(sb, 'list', recorded).length === 0);
+      for (const child of sb.children) await exitedWithin(child, 15_000);
       // No Windows a pasta atual de um processo que acabou de morrer (ou um arquivo que o antivírus está lendo)
       // ainda fica presa por um instante.
       for (const end = Date.now() + 15_000; ;) {
@@ -210,7 +267,7 @@ describe.skipIf(!usable)('install.sh', () => {
     const view = bashView(root)!;
     const sb: Sandbox = {
       root, base: join(root, 'home', '.escritorio-ia'), app: join(root, 'home', '.escritorio-ia', 'service', 'app'),
-      fake: join(root, 'fake'), view: { home: `${view}/home`, fake: `${view}/fake` }, children: [],
+      fake: join(root, 'fake'), view: { root: view, home: `${view}/home`, fake: `${view}/fake` }, children: [],
     };
     mkdirSync(join(root, 'home'));
     mkdirSync(sb.fake);
@@ -234,8 +291,8 @@ describe.skipIf(!usable)('install.sh', () => {
     return {
       ...process.env,
       HOME: sb.view.home, STUBS: `${sharedView}/stubs`, FIXTURES: `${sharedView}/good`, FAKE_DIR: sb.view.fake,
-      FAKE_TOKEN: TOKEN, FAKE_OS: 'Linux', FAKE_ARCH: 'x86_64', FAKE_GLIBC: '2.35', FAKE_REGISTER_DELAY: '0',
-      FAKE_STUBBORN: '', INSTALL_SH: readRemoteScript('install.sh'),
+      FAKE_NODE_BIN: nodeBin, FAKE_TOKEN: TOKEN, FAKE_OS: 'Linux', FAKE_ARCH: 'x86_64', FAKE_GLIBC: '2.35',
+      FAKE_REGISTER_DELAY: '0', FAKE_STUBBORN: '', INSTALL_SH: readRemoteScript('install.sh'),
       https_proxy: DEAD_PROXY, HTTPS_PROXY: DEAD_PROXY, http_proxy: DEAD_PROXY, HTTP_PROXY: DEAD_PROXY,
       all_proxy: DEAD_PROXY, ALL_PROXY: DEAD_PROXY, no_proxy: '', NO_PROXY: '',
       ...extra,
@@ -261,16 +318,18 @@ describe.skipIf(!usable)('install.sh', () => {
     return existsSync(file) ? (/"pid":(\d+)/.exec(readFileSync(file, 'utf8'))?.[1] ?? null) : null;
   }
 
-  /** Um bash vivo na pasta dada, com argv[0] e os argumentos dados (exec -a); devolve o pid que ele anotou. */
-  async function startProcess(sb: Sandbox, argv0: string, bashArgs: string[], extra: Record<string, string> = {},
-    cwd = sb.app): Promise<string> {
+  /** Um processo vivo na pasta do app com exatamente o argv dado (exec -a). O programa é a cópia do bash
+   *  chamada node (o nome que o kernel mostra é "node") ou o próprio bash; ele roda o service.mjs da pasta. */
+  async function startProcess(sb: Sandbox, argv: string[],
+    opts: { program?: 'node' | 'bash'; env?: Record<string, string> } = {}): Promise<Tracked> {
     const started = join(sb.fake, 'started');
     const before = lines(started).length;
-    sb.children.push(spawn('bash', ['-c', 'name="$1"; shift; exec -a "$name" bash "$@"', '_', argv0, ...bashArgs], {
-      cwd, env: env(sb, extra), stdio: 'ignore',
-    }));
+    const program = opts.program === 'bash' ? 'bash' : nodeBin;
+    const child = spawn('bash', ['-c', 'name="$1"; prog="$2"; shift 2; exec -a "$name" "$prog" "$@"', '_',
+      argv[0]!, program, ...argv.slice(1)], { cwd: sb.app, env: env(sb, opts.env), stdio: 'ignore' });
+    sb.children.push(child);
     await waitFor(() => lines(started).length > before);
-    return lines(started)[before]!;
+    return { pid: lines(started)[before]!, child };
   }
 
   it('installs from scratch: bounded download of the pinned node, SHASUMS256 check, npm ci and start', () => {
@@ -283,7 +342,7 @@ describe.skipIf(!usable)('install.sh', () => {
     const downloads = lines(join(sb.fake, 'curl'));
     expect(downloads).toHaveLength(2);
     for (const args of downloads) {
-      expect(args).toContain('-fsSL');
+      expect(args.startsWith('-q -fsSL ')).toBe(true); // -q primeiro: o ~/.curlrc não é lido
       expect(args).toContain('--connect-timeout 30 --max-time 900 --speed-limit 1024 --speed-time 60');
     }
     expect(downloads[0]).toMatch(new RegExp(`https://nodejs\\.org/dist/${NODE_VERSION}/${NODE_FOLDER}\\.tar\\.xz$`));
@@ -300,43 +359,38 @@ describe.skipIf(!usable)('install.sh', () => {
     const sb = sandbox();
     preinstall(sb, V1);
     // Uma partida anterior que ainda não gravou o server.json (o install.sh dela já desistiu de esperar).
-    const starting = await startProcess(sb, 'node', ['service.mjs'], { FAKE_REGISTER_DELAY: '3' });
+    const starting = await startProcess(sb, ['node', 'service.mjs'], { env: { FAKE_REGISTER_DELAY: '3' } });
     const r = install(sb, ['--start-only']);
     expect(r.code, r.stdout).toBe(0);
     expect(statusOf(r.stdout)).toMatchObject({ running: true, installedVersion: V1 });
     expect(lines(join(sb.fake, 'launches'))).toEqual([]);
-    expect(registeredPid(sb)).toBe(starting);
+    expect(registeredPid(sb)).toBe(starting.pid);
   }, 120_000);
 
   it('an update stops an instance that has not registered yet before swapping the folders', async () => {
     const sb = sandbox();
     preinstall(sb, V1);
-    const starting = await startProcess(sb, 'node', ['service.mjs'], { FAKE_REGISTER_DELAY: 'never' });
+    const starting = await startProcess(sb, ['node', 'service.mjs'], { env: { FAKE_REGISTER_DELAY: 'never' } });
     const r = install(sb, [V2], { input: packages[V2] });
-    // TERM antes da troca, e a instância morreu (no Linux ela iria para app.old e seguiria viva).
-    expect(lines(join(sb.fake, 'terms'))).toEqual([`${starting} antes`]);
-    expect(alive(starting)).toBe(false);
+    // TERM antes da troca, e a instância saiu (no Linux ela iria para app.old e seguiria viva).
+    expect(lines(join(sb.fake, 'terms'))).toEqual([`${starting.pid} antes`]);
+    expect(await exitedWithin(starting.child, 10_000)).toBe(true);
     expect(r.code, r.stdout).toBe(0);
     expect(statusOf(r.stdout)).toMatchObject({ running: true, installedVersion: V2 });
     expect(lines(join(sb.fake, 'launches'))).toHaveLength(1);
-    expect(registeredPid(sb)).not.toBe(starting);
+    expect(registeredPid(sb)).not.toBe(starting.pid);
     expect(readFileSync(join(sb.base, 'service', 'app.old', 'package.json'), 'utf8')).toContain(V1);
   }, 120_000);
 
-  /** Processos com um argumento service.mjs na pasta do app que não são `node service.mjs`; o do vim fica
-   *  com o pid do server.json velho (o número passou a ele). */
-  async function decoys(sb: Sandbox): Promise<{ vim: string; all: string[] }> {
-    const quiet = { FAKE_REGISTER_DELAY: 'never' };
-    const vim = await startProcess(sb, 'vim', ['service.mjs'], quiet); // `vim service.mjs` aberto na pasta do app
-    const extraArgs = await startProcess(sb, 'node', ['--norc', 'service.mjs'], quiet); // node com outro argv
-    const before = lines(join(sb.fake, 'started')).length;
-    sb.children.push(spawn('bash', ['-c', 'echo $$ >> "$FAKE_DIR/started"; while :; do sleep 0.2; done', 'service.mjs'], {
-      cwd: sb.app, env: env(sb), stdio: 'ignore',
-    }));
-    await waitFor(() => lines(join(sb.fake, 'started')).length > before);
-    const shell = lines(join(sb.fake, 'started'))[before]!;
+  /** Processos com um argumento service.mjs na pasta do app que não são `node service.mjs` (os dois primeiros
+   *  com o nome "node" no kernel); o do vim fica com o pid do server.json velho (o número passou a ele). */
+  async function decoys(sb: Sandbox): Promise<{ vim: Tracked; all: Tracked[] }> {
+    const quiet = { env: { FAKE_REGISTER_DELAY: 'never' } };
+    const vim = await startProcess(sb, ['vim', 'service.mjs'], quiet); // `vim service.mjs` na pasta do app
+    const extraArgs = await startProcess(sb, ['node', '--norc', 'service.mjs'], quiet); // node com outro argv
+    const shell = await startProcess(sb, ['bash', '-c', SHELL_DECOY, 'service.mjs'], { program: 'bash' });
     writeFileSync(join(sb.base, 'service', 'server.json'),
-      `{"pid":${vim},"port":1,"token":"ff","serviceVersion":"velho","protocolVersion":1}`);
+      `{"pid":${vim.pid},"port":1,"token":"ff","serviceVersion":"velho","protocolVersion":1}`);
     return { vim, all: [vim, extraArgs, shell] };
   }
 
@@ -346,7 +400,8 @@ describe.skipIf(!usable)('install.sh', () => {
     const { vim, all } = await decoys(sb);
     const r = install(sb, [V2], { input: packages[V2] });
     expect(lines(join(sb.fake, 'terms'))).toEqual([]);
-    for (const pid of all) expect(alive(pid)).toBe(true);
+    await settle();
+    for (const decoy of all) expect(running(decoy.child), decoy.pid).toBe(true);
     if (process.platform === 'win32') {
       // No Windows a pasta atual de um processo vivo não pode ser renomeada: com eles lá dentro, a troca falha
       // e nada é trocado. No Linux a troca acontece e o serviço novo sobe.
@@ -356,7 +411,7 @@ describe.skipIf(!usable)('install.sh', () => {
     } else {
       expect(r.code, r.stdout).toBe(0);
       expect(statusOf(r.stdout)).toMatchObject({ running: true, installedVersion: V2 });
-      expect(registeredPid(sb)).not.toBe(vim);
+      expect(registeredPid(sb)).not.toBe(vim.pid);
     }
   }, 120_000);
 
@@ -369,9 +424,10 @@ describe.skipIf(!usable)('install.sh', () => {
     expect(statusOf(r.stdout)).toMatchObject({ running: true, installedVersion: V1 });
     expect(statusOf(r.stdout).server).toEqual({ port: 45678, token: TOKEN, serviceVersion: V1 });
     expect(lines(join(sb.fake, 'launches'))).toHaveLength(1);
-    expect(registeredPid(sb)).not.toBe(vim);
+    expect(registeredPid(sb)).not.toBe(vim.pid);
     expect(lines(join(sb.fake, 'terms'))).toEqual([]);
-    for (const pid of all) expect(alive(pid)).toBe(true);
+    await settle();
+    for (const decoy of all) expect(running(decoy.child), decoy.pid).toBe(true);
   }, 120_000);
 
   it('fails without touching anything when server.json has an unreadable pid', () => {

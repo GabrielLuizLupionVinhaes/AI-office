@@ -194,15 +194,27 @@ exit_if_running() {
 
 # Põe em SERVICE_PIDS todo processo vivo do serviço desta instalação, com ou sem server.json: uma partida que
 # ainda não gravou o server.json (load demorado, disco lento) também conta.
+# A varredura passa por todos os processos do servidor, então o primeiro filtro é o nome do programa (comm),
+# lido sem fork e sem tocar na pasta nem na memória do processo: com um processo preso numa montagem parada
+# (NFS, sshfs), um stat do cwd dele ou a leitura do cmdline travariam com a trava na mão. Só um "node" segue para
+# is_our_service, que compara o cwd pelo readlink e só depois lê o cmdline.
 scan_service_pids() {
-  local entry='' pid='' app_dir=''
+  local entry='' pid='' name='' line='' from_stat=no
   SERVICE_PIDS=()
-  app_dir="$(cd "$BASE/service/app" 2>/dev/null && pwd -P)" || return 0
-  [ -n "$app_dir" ] || return 0
+  # O Linux tem /proc/<pid>/comm; o Cygwin do Git Bash, onde rodam os testes, só tem o nome no stat.
+  [ -e /proc/self/comm ] || from_stat=yes
   for entry in /proc/[1-9]*; do
     pid="${entry#/proc/}"
-    # Filtro sem fork antes da checagem completa: só o que roda na pasta do app.
-    [ "$entry/cwd" -ef "$app_dir" ] || continue
+    name=''
+    line=''
+    if [ "$from_stat" = yes ]; then
+      IFS= read -r line 2>/dev/null < "$entry/stat" || [ -n "$line" ] || continue
+      line="${line#*"("}"
+      name="${line%")"*}"
+    else
+      IFS= read -r name 2>/dev/null < "$entry/comm" || [ -n "$name" ] || continue
+    fi
+    [ "$name" = node ] || continue
     if is_our_service "$pid"; then SERVICE_PIDS+=("$pid"); fi
   done
 }
@@ -219,15 +231,18 @@ ensure_node() {
   # Os downloads têm prazo: um download parado seguraria a trava, e toda instalação seguinte daria "outra
   # instalação em andamento".
   if command -v curl >/dev/null 2>&1; then
-    curl -fsSL --connect-timeout 30 --max-time 900 --speed-limit 1024 --speed-time 60 -o "$BASE/tmp/$file" "$NODE_DIST/$file" </dev/null >&2 \
+    # -q, o primeiro argumento, ignora o ~/.curlrc do root, que todos usam e editam neste servidor: opções como
+    # --hsts, --cookie-jar ou --trace fariam o curl gravar fora de "$BASE".
+    curl -q -fsSL --connect-timeout 30 --max-time 900 --speed-limit 1024 --speed-time 60 -o "$BASE/tmp/$file" "$NODE_DIST/$file" </dev/null >&2 \
       || fail "não foi possível baixar $file"
-    curl -fsSL --connect-timeout 30 --max-time 900 --speed-limit 1024 --speed-time 60 -o "$BASE/tmp/SHASUMS256.txt" "$NODE_DIST/SHASUMS256.txt" </dev/null >&2 \
+    curl -q -fsSL --connect-timeout 30 --max-time 900 --speed-limit 1024 --speed-time 60 -o "$BASE/tmp/SHASUMS256.txt" "$NODE_DIST/SHASUMS256.txt" </dev/null >&2 \
       || fail 'não foi possível baixar o SHASUMS256.txt do Node'
   elif command -v wget >/dev/null 2>&1; then
-    # O wget grava o ~/.wget-hsts (o nodejs.org manda HSTS): com HOME em "$BASE/tmp" ele não sai da pasta.
-    HOME="$BASE/tmp" wget --timeout=30 --tries=2 -qO "$BASE/tmp/$file" "$NODE_DIST/$file" </dev/null >&2 \
+    # O wget grava o estado de HSTS (o nodejs.org manda HSTS) no ~/.wget-hsts, e o Wget2 (o wget do Fedora 40+)
+    # grava HSTS, HPKP e OCSP em $XDG_DATA_HOME/wget: os dois apontam para "$BASE/tmp".
+    HOME="$BASE/tmp" XDG_DATA_HOME="$BASE/tmp" wget --timeout=30 --tries=2 -qO "$BASE/tmp/$file" "$NODE_DIST/$file" </dev/null >&2 \
       || fail "não foi possível baixar $file"
-    HOME="$BASE/tmp" wget --timeout=30 --tries=2 -qO "$BASE/tmp/SHASUMS256.txt" "$NODE_DIST/SHASUMS256.txt" </dev/null >&2 \
+    HOME="$BASE/tmp" XDG_DATA_HOME="$BASE/tmp" wget --timeout=30 --tries=2 -qO "$BASE/tmp/SHASUMS256.txt" "$NODE_DIST/SHASUMS256.txt" </dev/null >&2 \
       || fail 'não foi possível baixar o SHASUMS256.txt do Node'
   else
     fail 'não há curl nem wget para baixar o Node'
