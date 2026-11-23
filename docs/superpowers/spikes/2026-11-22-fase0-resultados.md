@@ -139,3 +139,26 @@ Observações:
   - `npm-cache/` (178 MB) e `install.lock`;
   - `spike/` (429 MB), que é da Fase 0 e pode ser apagada.
 - O que ficou no Windows: `%LOCALAPPDATA%\escritorio-ia\askpass\` (o auxiliar, sem a senha) e `%LOCALAPPDATA%\escritorio-ia\cli\` (`known_hosts` e o pacote).
+
+## 8. Fase 1 — aceite (2026-11-23)
+
+O aceite rodou com o app empacotado (`app/release/win-unpacked`), com a janela escondida e controlado por `node tools/acceptance/run.mjs` (Playwright) contra o `vps-API`. Os dados do app ficaram numa pasta temporária e o `known_hosts` partiu da chave registrada na Fase 0. A senha só foi digitada no diálogo, sem "lembrar". Os agentes trabalharam em `/root/escritorio-ia-teste`.
+
+| Critério | Resultado |
+|---|---|
+| 1. Conectar com senha | `conectado` em 17 s. O diálogo pediu a senha e nenhuma tentativa sem senha foi feita |
+| 2. Salas | `teste` (`/root/escritorio-ia-teste`) e `orbit` (`/root/orbit-gabriel`) no painel |
+| 3. Agentes e tarefa com arquivo | Dois personagens. Cartão de permissão do `Write` → `Permitir` → cartão com diff → turno concluído. O arquivo tinha `ok` |
+| 4. Modelo e modo | Cabeçalho com `Sonnet 5.5` e modo `Plano` |
+| 5. Aviso com o chat fechado | O app pediu o aviso do Windows, mas **as notificações do Windows estão desligadas neste PC** (configuração global), então o Windows recusou. Correção: quando o aviso não aparece, o ícone pisca na barra de tarefas. Na segunda rodada apareceu `FLASH` para a permissão e para o fim do turno. `Negar` não gravou nada |
+| 6. Fechar e reabrir | O app fechou no meio da resposta e, ao reabrir, pediu a senha de novo. Apareceu `Enquanto você estava fora: 1 terminou, 1 espera você.` e o histórico veio completo, de 1 a 300 em ordem |
+| 7. Conversa antiga em cópia | Em `orbit`, foi escolhida a mais recente com menos de 5 MB (2,1 MB, de 97 min atrás; o padrão foi `Continuar`, por ter mais de 10 min). A conversa foi aberta como **cópia**, no modo `Plano`, e respondeu sem nenhum pedido de permissão. Nenhum arquivo de `/root/orbit-gabriel` ficou mais novo que a referência criada antes do teste (`find -newer` → 0) |
+| 8. Queda da conexão | Foi encerrado só o `ssh.exe` do túnel do app (os do VS Code ficaram intactos). Sequência: `reconectando` → `conectado`, sem pedir senha, e a resposta veio completa, de 1 a 200 |
+| Limpeza | Agentes de teste fechados, arquivos de teste apagados (a pasta voltou a `CLAUDE.md` e `hello.txt`), serviço parado e nenhum processo nosso no servidor |
+
+Primeira rodada: 8 de 9 passos (falhou o aviso). Segunda rodada, só os passos 1, 2, 3, 5 e 9, depois do fallback: 5 de 5.
+
+Observações:
+- Num comando manual de preparação, o controlador apontou para um auxiliar de senha que ainda não existia. O `ssh` não conseguiu iniciá-lo e o servidor recusou a conexão, o que provavelmente gerou **uma** tentativa de login com falha no `vps-API`. A partir daí, cada comando manual passou a conferir antes que o auxiliar existe.
+- O portátil cria um atalho `Escritorio de IAs` no Menu Iniciar na primeira execução, para o Windows associar o app aos avisos quando as notificações forem ligadas.
+- Ao reabrir o chat no meio de uma resposta longa, a bolha mostra só o texto que chega a partir daí até o bloco terminar; depois aparece o texto completo. Essa limitação foi aceita (ver decisões do Plano 4).
