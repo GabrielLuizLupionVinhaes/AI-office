@@ -23,6 +23,8 @@ interface Opened {
 export interface ChatDrawerController {
   isOpen: boolean;
   header: ChatHeader | null;
+  /** O agente remoto aberto (o chat dele), ou null. */
+  agentKey: AgentKey | null;
   widthPx: number;
   /** Abre o chat deste personagem se for um agente remoto; false (nada muda) se não for. */
   open: (officeAgentId: number) => Promise<boolean>;
@@ -118,6 +120,7 @@ export function useChatDrawer({ besidePx = 0 }: { besidePx?: number } = {}): Cha
   return {
     isOpen: opened !== null,
     header,
+    agentKey: key,
     widthPx,
     open,
     close,

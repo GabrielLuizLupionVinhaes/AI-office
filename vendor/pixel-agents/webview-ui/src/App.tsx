@@ -888,7 +888,10 @@ function App() {
           )}
           {chatDrawer.header && ( // escritorio-ia: gaveta de chat, irmã flex do TerminalDrawer
             <ChatDrawer // escritorio-ia
-              {...chatDrawer.header} // escritorio-ia
+              title={chatDrawer.header.title} // escritorio-ia
+              room={chatDrawer.header.room} // escritorio-ia
+              offline={chatDrawer.header.offline} // escritorio-ia
+              agentKey={chatDrawer.agentKey} // escritorio-ia: o chat do agente aberto
               isOpen={chatDrawer.isOpen} // escritorio-ia
               widthPx={chatDrawer.widthPx} // escritorio-ia
               onResizeStart={chatDrawer.onResizeStart} // escritorio-ia

@@ -1,37 +1,47 @@
-// escritorio-ia: arquivo novo. Casca da gaveta de chat (à direita, redimensionável como o TerminalDrawer).
-// O Plano 4 troca o corpo (ChatDrawerBody) pelo chat de verdade; as props do cabeçalho não mudam.
+// escritorio-ia: arquivo novo. A gaveta de chat (à direita, redimensionável como o TerminalDrawer) com o chat de um
+// agente remoto: cabeçalho (estado, modelo, modo, contexto, Parar), mensagens e a caixa de envio.
 import type { MouseEvent as ReactMouseEvent } from 'react';
+import { useCallback, useState } from 'react';
 
 import { Button } from '../components/ui/Button.js';
 import { PixelIcon } from '../components/ui/PixelIcon.js';
 import { SIDE_PANEL_CONTENT_SHIFT_PX, TERMINAL_DRAWER_RESIZE_HANDLE_PX } from '../constants.js';
 import { useSlidePanel } from '../hooks/useSlidePanel.js';
+import type { AgentKey } from './api.js';
+import { ChatHeader } from './chat/ChatHeader.js';
+import type { ChatItem } from './chat/chatReducer.js';
+import { Composer } from './chat/Composer.js';
+import { MessageList } from './chat/MessageList.js';
+import { useAgentChat } from './chat/useAgentChat.js';
 
 export interface ChatDrawerProps {
   title: string;
   /** `servidor · pasta`. */
   room: string;
-  status: string;
+  /** O servidor do agente não está conectado. */
   offline: boolean;
+  /** O agente aberto (null: nenhum). */
+  agentKey: AgentKey | null;
   isOpen: boolean;
   widthPx: number;
   onResizeStart: (e: ReactMouseEvent) => void;
   onClose: () => void;
 }
 
-function ChatDrawerBody() {
-  return (
-    <div className="flex-1 min-h-0 p-8 text-sm text-text-muted">
-      O chat completo chega no Plano 4.
-    </div>
-  );
+/** O modelo que respondeu por último (decide a janela de contexto); sem resposta, o pedido. */
+function answeringModel(items: ChatItem[], requested: string | null): string {
+  for (let i = items.length - 1; i >= 0; i--) {
+    const item = items[i]!;
+    if (item.kind === 'assistant' && item.model) return item.model;
+  }
+  return requested ?? '';
 }
 
 export function ChatDrawer({
   title,
   room,
-  status,
   offline,
+  agentKey,
   isOpen,
   widthPx,
   onResizeStart,
@@ -39,6 +49,25 @@ export function ChatDrawer({
 }: ChatDrawerProps) {
   const { rendered, shown, panelTransition, contentTransition, onPanelTransitionEnd } =
     useSlidePanel(isOpen);
+  const chat = useAgentChat(agentKey);
+  const { state } = chat;
+
+  // A falha do último comando (envio, Parar, modelo, modo), só para o agente de que veio.
+  const keyId = agentKey ? `${agentKey.hostAlias}/${agentKey.agentId}` : null;
+  const [failure, setFailure] = useState<{ id: string | null; message: string } | null>(null);
+  const error = failure && failure.id === keyId ? failure.message : null;
+  const run = useCallback(
+    async (command: () => Promise<void>) => {
+      setFailure(null);
+      try {
+        await command();
+      } catch (e) {
+        setFailure({ id: keyId, message: e instanceof Error && e.message !== '' ? e.message : 'Falha no comando.' });
+        throw e;
+      }
+    },
+    [keyId],
+  );
 
   return (
     <div className={`h-full shrink-0 ${rendered || isOpen ? 'flex' : 'hidden'}`}>
@@ -62,23 +91,38 @@ export function ChatDrawer({
             onMouseDown={onResizeStart}
             title="Arraste para redimensionar"
           />
-          <div className="flex items-center justify-between gap-8 py-4 px-10 border-b border-border">
-            <div className="flex flex-col min-w-0">
-              <span className="text-accent-bright text-lg overflow-hidden text-ellipsis whitespace-nowrap">
-                {title}
-              </span>
-              <span className="text-xs text-text-muted overflow-hidden text-ellipsis whitespace-nowrap">
-                {room}
-              </span>
-              <span className={`text-xs ${offline ? 'text-danger' : 'text-text-muted'}`}>
-                {status}
-              </span>
+          <ChatHeader
+            title={title}
+            room={room}
+            offline={offline}
+            state={state.state}
+            model={state.model}
+            mode={state.mode}
+            usedTokens={state.usedTokens}
+            contextModel={answeringModel(state.items, state.model)}
+            hostInfo={chat.hostInfo}
+            onSetModel={(model) => run(() => chat.setModel(model))}
+            onSetMode={(mode) => run(() => chat.setMode(mode))}
+            onInterrupt={() => run(() => chat.interrupt())}
+            onClose={onClose}
+          />
+          {error !== null && (
+            <div role="alert" className="flex items-start justify-between gap-8 px-10 py-4 text-xs text-danger border-b border-danger">
+              <span className="min-w-0 break-words">{error}</span>
+              <Button variant="ghost" size="icon" onClick={() => setFailure(null)} title="Dispensar">
+                <PixelIcon name="close" />
+              </Button>
             </div>
-            <Button variant="ghost" size="icon" onClick={onClose} title="Fechar">
-              <PixelIcon name="close" />
-            </Button>
-          </div>
-          <ChatDrawerBody />
+          )}
+          <MessageList
+            items={state.items}
+            firstSeq={state.firstSeq}
+            hasMoreHistory={state.hasMoreHistory}
+            loadError={chat.loadError}
+            onLoadOlder={chat.loadOlder}
+            onRespond={chat.respond}
+          />
+          <Composer offline={offline || agentKey === null} onSend={(text) => run(() => chat.send(text))} />
         </div>
       </div>
     </div>
