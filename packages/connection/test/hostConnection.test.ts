@@ -113,6 +113,8 @@ function reversingCipher(): Cipher {
   };
 }
 
+const refused = () => new SshError("auth_failed", "ssh failed (auth_failed, code 255)", "Permission denied");
+
 /** Deixa correr as promessas pendentes (o setImmediate não é falsificado). */
 const flush = () => new Promise<void>((resolve) => setImmediate(resolve));
 
@@ -295,6 +297,104 @@ describe("HostConnection", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
+  it("does not retry from auth_required without a new password", async () => {
+    const h = harness({
+      ensure: (_n, opts) => {
+        if (opts.password !== "certa") throw refused();
+        return RESULT;
+      },
+    });
+    h.vault.set(HOST, "errada", { remember: false });
+    await h.conn.connect();
+    const refusedStatus = h.conn.status;
+    expect(refusedStatus).toMatchObject({ state: "auth_required", message: "Senha recusada pelo servidor. Digite a senha novamente." });
+    const before = h.statuses.length;
+
+    // Sem senha nova: nenhuma tentativa, nenhum ssh.exe; o aviso sai de novo para a tela pedir a senha.
+    await h.conn.connect();
+    await vi.advanceTimersByTimeAsync(10_000);
+
+    expect(h.ensureCalls).toHaveLength(1);
+    expect(h.openCalls).toHaveLength(0);
+    expect(h.conn.status).toEqual(refusedStatus);
+    expect(h.statuses.slice(before)).toEqual([refusedStatus]);
+    expect(vi.getTimerCount()).toBe(0);
+
+    // Com senha nova, tenta como antes.
+    await h.conn.connect({ value: "certa", remember: false });
+    expect(h.ensureCalls.map((c) => c.password)).toEqual(["errada", "certa"]);
+    expect(h.conn.status.state).toBe("connected");
+  });
+
+  it("does not retry from needs_password without a password", async () => {
+    const h = harness({
+      ensure: (_n, opts) => {
+        if (opts.password === null) throw refused();
+        return RESULT;
+      },
+    });
+    await h.conn.connect();
+    const askStatus = h.conn.status;
+    expect(askStatus).toMatchObject({ state: "needs_password", message: "Digite a senha do servidor." });
+    const before = h.statuses.length;
+
+    await h.conn.connect();
+    await vi.advanceTimersByTimeAsync(10_000);
+
+    expect(h.ensureCalls).toHaveLength(1);
+    expect(h.openCalls).toHaveLength(0);
+    expect(h.conn.status).toEqual(askStatus);
+    expect(h.statuses.slice(before)).toEqual([askStatus]);
+    expect(vi.getTimerCount()).toBe(0);
+
+    // disconnect() + connect() é o recomeço explícito: de idle, a tentativa sem senha volta a valer.
+    await h.conn.disconnect();
+    await h.conn.connect();
+    expect(h.ensureCalls.map((c) => c.password)).toEqual([null, null]);
+    expect(h.conn.status.state).toBe("needs_password");
+
+    await h.conn.connect({ value: "segredo", remember: false });
+    expect(h.ensureCalls.map((c) => c.password)).toEqual([null, null, "segredo"]);
+    expect(h.conn.status.state).toBe("connected");
+  });
+
+  it("stops after auth_failed during a reconnect", async () => {
+    // A senha lembrada servia; depois da queda, o servidor passa a recusá-la (trocada no servidor, por exemplo).
+    const onEnsure = harness({
+      ensure: (n) => {
+        if (n >= 1) throw refused();
+        return RESULT;
+      },
+    });
+    const onTunnel = harness({
+      open: (n) => {
+        if (n >= 1) throw new SshError("auth_failed", "O túnel SSH encerrou antes de ficar pronto.", "Permission denied");
+      },
+    });
+
+    for (const h of [onEnsure, onTunnel]) {
+      h.vault.set(HOST, "lembrada", { remember: true });
+      await h.conn.connect();
+      expect(h.conn.status.state).toBe("connected");
+      h.tunnels[0]!.exit(255);
+      await flush();
+      await vi.advanceTimersByTimeAsync(100);
+
+      expect(h.conn.status).toMatchObject({
+        state: "auth_required", message: "Senha recusada pelo servidor. Digite a senha novamente.",
+      });
+      expect(h.vault.get(HOST)).toBeNull();
+      expect(h.vault.isRemembered(HOST)).toBe(false);
+    }
+    expect(vi.getTimerCount()).toBe(0);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(onEnsure.ensureCalls.map((c) => c.password)).toEqual(["lembrada", "lembrada"]);
+    expect(onEnsure.openCalls).toHaveLength(1);
+    expect(onTunnel.ensureCalls).toHaveLength(2);
+    expect(onTunnel.openCalls.map((c) => c.password)).toEqual(["lembrada", "lembrada"]);
+    expect(onTunnel.clients).toHaveLength(1);
+  });
+
   it("resumes with cursors after the tunnel drops", async () => {
     const h = harness();
     await h.conn.connect();
@@ -427,14 +527,56 @@ describe("HostConnection", () => {
     }
     expect(h.conn.status).toEqual({ state: "connected", message: null, deferredUpdate: false, serviceVersion: "1.0.0" });
     expect(h.openCalls).toHaveLength(1);
+  });
 
-    // Conectou: a espera volta ao começo.
-    h.tunnels[0]!.exit();
+  it("keeps growing the backoff when the service drops right after connecting", async () => {
+    const h = harness({ backoffMs: [100, 200, 500] });
+    await h.conn.connect();
+
+    // O serviço aceita o hello e cai logo em seguida (crash loop): a espera continua crescendo.
+    for (const [i, delay] of [100, 200, 500, 500].entries()) {
+      h.clients[i]!.drop();
+      await flush();
+      expect(h.conn.status.state).toBe("reconnecting");
+      await vi.advanceTimersByTimeAsync(delay - 1);
+      expect(h.ensureCalls).toHaveLength(i + 1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(h.ensureCalls).toHaveLength(i + 2);
+      expect(h.conn.status.state).toBe("connected");
+    }
+  });
+
+  it("restarts the backoff after a connection that stayed up", async () => {
+    const h = harness({ backoffMs: [100, 200, 500] });
+    await h.conn.connect();
+    // Duas quedas logo depois de conectar: a próxima espera já é 500.
+    h.clients[0]!.drop();
+    await flush();
+    await vi.advanceTimersByTimeAsync(100);
+    h.clients[1]!.drop();
+    await flush();
+    await vi.advanceTimersByTimeAsync(200);
+    expect(h.ensureCalls).toHaveLength(3);
+    expect(h.conn.status.state).toBe("connected");
+
+    // De pé por menos que o último passo da espera: a progressão continua.
+    await vi.advanceTimersByTimeAsync(499);
+    h.clients[2]!.drop();
+    await flush();
+    await vi.advanceTimersByTimeAsync(499);
+    expect(h.ensureCalls).toHaveLength(3);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(h.ensureCalls).toHaveLength(4);
+    expect(h.conn.status.state).toBe("connected");
+
+    // De pé pelo último passo inteiro: a próxima queda volta a esperar o primeiro passo.
+    await vi.advanceTimersByTimeAsync(500);
+    h.clients[3]!.drop();
     await flush();
     await vi.advanceTimersByTimeAsync(99);
-    expect(h.ensureCalls).toHaveLength(5);
+    expect(h.ensureCalls).toHaveLength(4);
     await vi.advanceTimersByTimeAsync(1);
-    expect(h.ensureCalls).toHaveLength(6);
+    expect(h.ensureCalls).toHaveLength(5);
     expect(h.conn.status.state).toBe("connected");
   });
 
@@ -549,8 +691,12 @@ describe("HostConnection", () => {
     const h = harness();
     await h.conn.connect();
 
+    // O ssh.exe cai primeiro: só ele já conta a queda e fecha a outra metade; o aviso do socket chega depois.
     h.tunnels[0]!.exit(255);
-    h.clients[0]!.drop();
+    await flush();
+    expect(h.conn.status.state).toBe("reconnecting");
+    expect(h.clients[0]!.closeCalls).toBe(1);
+    h.clients[0]!.emit("closed", "código 1006");
     await flush();
 
     expect(h.states().filter((s) => s === "reconnecting")).toHaveLength(1);
@@ -567,8 +713,10 @@ describe("HostConnection", () => {
     expect(h.conn.status.state).toBe("connected");
     expect(vi.getTimerCount()).toBe(0);
 
-    // Na ordem inversa (socket primeiro, depois o ssh.exe), também uma reconexão só.
+    // Na ordem inversa (o socket primeiro, depois o ssh.exe), também uma reconexão só.
     h.clients[1]!.drop();
+    expect(h.conn.status.state).toBe("reconnecting");
+    expect(h.tunnels[1]!.closeCalls).toBe(1);
     h.tunnels[1]!.exit(255);
     await flush();
     expect(h.states().filter((s) => s === "reconnecting")).toHaveLength(2);
@@ -604,8 +752,6 @@ describe("HostConnection", () => {
   });
 
   it("forgets a refused password even after a cancel, but keeps one typed meanwhile", async () => {
-    const refused = () => new SshError("auth_failed", "ssh failed (auth_failed, code 255)", "Permission denied");
-
     // A tentativa cancelada ainda descobre que a senha está errada: ela não é usada de novo.
     const gate = deferred<EnsureResult>();
     const a = harness({ ensure: (n) => (n === 0 ? gate.promise : RESULT) });
@@ -621,7 +767,8 @@ describe("HostConnection", () => {
     expect(a.conn.status).toMatchObject({ state: "idle", message: null });
     expect(a.ensureCalls).toHaveLength(1);
 
-    // Uma senha digitada enquanto a tentativa com a errada corria ainda não foi testada: fica para o próximo connect.
+    // Uma senha digitada enquanto a tentativa com a errada corria ainda não foi testada: fica no cofre.
+    // De auth_required, um connect() sem senha não a tenta; o recomeço explícito (disconnect + connect) sim.
     const slow = deferred<EnsureResult>();
     const b = harness({ ensure: (n) => (n === 0 ? slow.promise : RESULT) });
     b.vault.set(HOST, "errada", { remember: false });
@@ -632,8 +779,11 @@ describe("HostConnection", () => {
     await first;
     expect(b.conn.status.state).toBe("auth_required");
     expect(b.vault.get(HOST)).toBe("nova");
+    await b.conn.connect();
     await vi.advanceTimersByTimeAsync(10_000);
     expect(b.ensureCalls).toHaveLength(1);
+    expect(b.conn.status.state).toBe("auth_required");
+    await b.conn.disconnect();
     await b.conn.connect();
     expect(b.ensureCalls.map((c) => c.password)).toEqual(["errada", "nova"]);
     expect(b.conn.status.state).toBe("connected");
@@ -776,6 +926,7 @@ describe("HostConnection", () => {
     await first;
     expect(busy.conn.status.state).toBe("connected");
     expect(busy.ensureCalls).toHaveLength(1);
+    await busy.conn.disconnect();
 
     // Em reconnecting, connect tenta na hora e a espera agendada some.
     const retrying = harness({
@@ -791,7 +942,8 @@ describe("HostConnection", () => {
     await retrying.conn.connect();
     expect(retrying.conn.status.state).toBe("connected");
     expect(retrying.ensureCalls).toHaveLength(2);
-    expect(vi.getTimerCount()).toBe(0);
+    // Sobra só o timer de estabilidade da sessão nova; o da reconexão foi cancelado.
+    expect(vi.getTimerCount()).toBe(1);
 
     // Depois de um disconnect no meio do ensure, a tentativa nova espera a cancelada terminar.
     const slow = deferred<EnsureResult>();

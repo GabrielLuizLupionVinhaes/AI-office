@@ -104,6 +104,8 @@ export class HostConnection {
   private link: Link | null = null;
   private timer: NodeJS.Timeout | null = null;
   private backoffIndex = 0;
+  /** Zera a espera quando a sessão fica de pé pelo último passo dela (um crash loop não volta a 1 s). */
+  private stableTimer: NodeJS.Timeout | null = null;
   private inflight: Promise<void> | null = null;
   /** A abertura de túnel em andamento; resolve depois que o túnel aberto foi guardado (ou fechado). */
   private opening: Promise<void> | null = null;
@@ -148,12 +150,19 @@ export class HostConnection {
   /**
    * Conecta (ou tenta de novo agora, se estiver em `reconnecting`). Resolve quando a primeira tentativa
    * termina, conectada, num estado terminal ou em `reconnecting`; nunca rejeita: o resultado fica em `status`.
+   * Em `auth_required` e `needs_password`, só uma senha nova abre uma tentativa.
    */
   async connect(password?: { value: string; remember: boolean }): Promise<void> {
     // O cofre guarda na memória antes de gravar o arquivo: um erro ao "lembrar" não impede a conexão.
     if (password) quietly(() => this.vault.set(this.host, password.value, { remember: password.remember }));
     const { state } = this.current;
     if (BUSY.includes(state)) return;
+    if (!password && (state === "auth_required" || state === "needs_password")) {
+      // Review Focus 1: nenhum ssh.exe até o usuário informar uma senha. O aviso sai de novo, para a
+      // tela pedir a senha; disconnect() + connect() continua sendo o recomeço explícito.
+      this.emit();
+      return;
+    }
     if (state === "reconnecting") this.clearTimer();
     else this.backoffIndex = 0;
     await this.startAttempt();
@@ -167,6 +176,7 @@ export class HostConnection {
   async disconnect(): Promise<void> {
     this.generation++;
     this.clearTimer();
+    this.clearStableTimer();
     const link = this.link;
     this.link = null;
     link?.close();
@@ -178,6 +188,7 @@ export class HostConnection {
   private startAttempt(): Promise<void> {
     // O elo anterior já está fechado (queda, falha ou disconnect); fechar de novo só garante.
     this.link?.close();
+    this.clearStableTimer();
     const link = new Link(this.generation);
     this.link = link;
     this.update({ state: "connecting", message: null });
@@ -254,7 +265,8 @@ export class HostConnection {
       this.check(link);
       if (dropped) throw new Error("a conexão caiu durante o hello");
       up = true;
-      this.backoffIndex = 0;
+      // A espera só volta ao começo se a sessão ficar de pé (armado antes do aviso: um ouvinte pode desconectar).
+      this.armStableTimer(link);
       this.update({ state: "connected", message: null });
     } catch (error) {
       const live = this.isLive(link);
@@ -302,12 +314,15 @@ export class HostConnection {
     } catch {
       /* na dúvida, descarta */
     }
-    // O cofre limpa a memória antes do arquivo: mesmo com erro de disco, ela não é usada de novo nesta sessão.
+    // Com erro de disco, invalidate() já limpou a memória, mas uma senha lembrada pode continuar no arquivo
+    // e voltar no próximo vault.get(). Nada a tenta sozinho: de auth_required só se sai com uma senha nova;
+    // um disconnect() + connect() explícito (ou reiniciar o app) ainda a leria do arquivo (caso em aberto).
     if (stored === pw) quietly(() => this.vault.invalidate(this.host));
   }
 
   private handleDrop(link: Link): void {
     if (!this.isLive(link)) return;
+    this.clearStableTimer();
     link.close();
     this.retryLater(link.gen, MSG_LOST);
   }
@@ -332,13 +347,36 @@ export class HostConnection {
     this.timer = null;
   }
 
+  /**
+   * Uma sessão que cai logo depois do welcome (crash loop do serviço) não zera a espera: cada volta faz
+   * dois logins SSH no servidor compartilhado. Só depois do último passo da espera conectado ela recomeça.
+   */
+  private armStableTimer(link: Link): void {
+    this.clearStableTimer();
+    this.stableTimer = setTimeout(() => {
+      this.stableTimer = null;
+      if (this.isLive(link) && this.current.state === "connected") this.backoffIndex = 0;
+    }, this.backoffMs[this.backoffMs.length - 1]!);
+  }
+
+  private clearStableTimer(): void {
+    if (this.stableTimer === null) return;
+    clearTimeout(this.stableTimer);
+    this.stableTimer = null;
+  }
+
   private update(patch: Partial<HostStatus>): void {
     const prev = this.current;
     const next = { ...prev, ...patch };
     if (next.state === prev.state && next.message === prev.message
       && next.deferredUpdate === prev.deferredUpdate && next.serviceVersion === prev.serviceVersion) return;
     this.current = next;
-    this.pendingStatus.push(next);
+    this.emit();
+  }
+
+  /** Entrega o estado atual a todos os ouvintes (também usado para repetir o aviso de senha). */
+  private emit(): void {
+    this.pendingStatus.push(this.current);
     // Um ouvinte que reage a uma mudança (ex.: chama disconnect()) gera outra: ela sai depois desta,
     // para todos, na ordem em que aconteceram.
     if (this.emitting) return;
