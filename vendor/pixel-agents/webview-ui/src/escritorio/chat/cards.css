@@ -1,0 +1,38 @@
+/* escritorio-ia: arquivo novo. Cartões do chat (ferramentas, diff, pedidos). Fora de camada, para vencer o
+   `* { font-pixel }` da camada base: código, comandos e diffs são monoespaçados, como no terminal. */
+
+.chat-mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace;
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.chat-pre {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 320px;
+  overflow: auto;
+}
+
+.chat-diff-body {
+  max-height: 320px;
+  overflow: auto;
+}
+
+.chat-diff-row {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding: 0 6px;
+}
+.chat-diff-row[data-diff='add'] {
+  background: rgba(137, 209, 133, 0.16);
+  color: var(--color-status-success);
+}
+.chat-diff-row[data-diff='del'] {
+  background: rgba(209, 66, 73, 0.18);
+  color: #f0a0a4;
+}
+.chat-diff-row[data-diff='same'] {
+  color: var(--color-text-muted);
+}
