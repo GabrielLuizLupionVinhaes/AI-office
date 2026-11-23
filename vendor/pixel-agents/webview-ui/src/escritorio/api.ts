@@ -80,6 +80,14 @@ export interface EscritorioApi {
   };
   /** Aviso clicado ou agente recém-lançado: abrir o chat deste agente do escritório. */
   onOpenChat(fn: (officeAgentId: number) => void): () => void;
+  /** O resumo do que aconteceu com o app fechado: um aviso por abertura do app, no topo do escritório. */
+  away: {
+    /** O aviso ainda não dispensado, ou null. */
+    get(): Promise<string | null>;
+    /** O usuário dispensou o aviso: não volta nesta execução (nem numa página recarregada). */
+    dismiss(): void;
+    onChange(fn: (text: string | null) => void): () => void;
+  };
 }
 
 declare global {

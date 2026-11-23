@@ -95,14 +95,16 @@ describe('boot', () => {
   });
 
   it('smoke mode skips autoConnect', async () => {
-    await boot(deps(true));
+    const smoke = await boot(deps(true));
     expect(order).toEqual(['office', 'bridge', 'hosts', 'window']);
     expect(autoConnects).toBe(0);
+    expect(smoke.autoConnected).toBeNull(); // nothing to wait for (and no away summary)
 
     order = [];
     const booted = await boot(deps(false)); // resolves although autoConnect never does
     expect(order).toEqual(['office', 'bridge', 'hosts', 'window', 'autoConnect']);
     expect(autoConnects).toBe(1);
+    expect(booted.autoConnected).toBeInstanceOf(Promise); // the end of the automatic connection (away summary)
     expect(booted.paths.appData).toBe(path.join(tmp, 'roaming', 'escritorio-ia'));
   });
 

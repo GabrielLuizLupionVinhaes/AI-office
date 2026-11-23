@@ -628,4 +628,57 @@ describe('RemoteBridge', () => {
     }
     expect(run2.rooms.list()).toHaveLength(1); // the room came back too, no automatic duplicate
   });
+  it('remembers the last event the user saw, on quit and when a chat opens', async () => {
+    const dir = freshDir();
+    const ui = () => JSON.parse(fs.readFileSync(path.join(dir, 'agents-ui.json'), 'utf-8')) as Record<string, unknown>;
+    const said: AgentEvent = { type: 'user_message', text: 'oi', source: 'app' };
+
+    const run1 = setup(dir);
+    run1.rooms.add({ hostAlias: 'vps-a', path: '/home/app-x', name: 'App X' });
+    const a = run1.connect('vps-a');
+    a.welcome([summary('a1', { lastSeq: 3 }), summary('a2')]);
+    const look = (n: string) => {
+      const agent = run1.store.get(run1.idOf('vps-a', n))!;
+      return { palette: agent.palette, repeat: agent.repeat };
+    };
+    a.event('a1', said); // seq 4
+    a.event('a1', turnEnd); // seq 5
+
+    // Opening a1's chat: everything up to now was seen; a2 was never opened.
+    run1.bridge.markSeen({ hostAlias: 'vps-a', agentId: 'a1' });
+    expect(ui()['vps-a/a1']).toEqual({ ...look('a1'), lastSeenSeq: 5 });
+    expect(ui()['vps-a/a2']).toEqual(look('a2'));
+    run1.bridge.markSeen({ hostAlias: 'vps-a', agentId: 'nobody' }); // unknown: nothing
+    expect(Object.keys(ui())).toEqual(['vps-a/a1', 'vps-a/a2']);
+
+    // A seat saved by the page keeps it.
+    const id1 = run1.idOf('vps-a', 'a1');
+    handleClientMessage({ type: 'saveAgentSeats', seats: { [id1]: { ...look('a1'), seatId: 'seat-9' } } }, () => {},
+      { store: run1.store, privileged: true, cache: null });
+    expect(ui()['vps-a/a1']).toEqual({ ...look('a1'), seatId: 'seat-9', lastSeenSeq: 5 });
+
+    // Quitting: every agent of this run was seen up to its last event.
+    a.event('a1', said); // seq 6
+    a.event('a2', said); // seq 1
+    run1.bridge.markAllSeen();
+    expect(ui()['vps-a/a1']).toEqual({ ...look('a1'), seatId: 'seat-9', lastSeenSeq: 6 });
+    expect(ui()['vps-a/a2']).toEqual({ ...look('a2'), lastSeenSeq: 1 });
+
+    // Next start: the away summary starts from there, for the agents of connected servers only.
+    const run2 = setup(dir);
+    const b = run2.connect('vps-a');
+    b.respond = (req) => (req.type === 'agent.history' ? { events: [], hasMore: false } : {});
+    b.welcome([summary('a1', { lastSeq: 9 }), summary('a2', { lastSeq: 1, state: 'waiting' }), summary('a3', { lastSeq: 4 })]);
+    const candidates = run2.bridge.awayCandidates();
+    expect(candidates.map((c) => [c.summary.agentId, c.summary.lastSeq, c.lastSeenSeq])).toEqual([
+      ['a1', 9, 6], ['a2', 1, 1], ['a3', 4, null],
+    ]);
+    await expect(candidates[0]!.history(null, 200)).resolves.toEqual({ events: [], hasMore: false });
+    expect(b.requests).toEqual([{ type: 'agent.history', agentId: 'a1', beforeSeq: null, limit: 200 }]);
+    expect(run2.store.get(run2.idOf('vps-a', 'a1'))).toMatchObject({ seatId: 'seat-9' }); // the look came back too
+    // Nothing was marked as seen just by connecting.
+    expect(ui()['vps-a/a1']).toMatchObject({ lastSeenSeq: 6 });
+    run2.bridge.hostOffline('vps-a');
+    expect(run2.bridge.awayCandidates()).toEqual([]);
+  });
 });

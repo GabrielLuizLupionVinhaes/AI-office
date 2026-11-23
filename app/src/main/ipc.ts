@@ -22,7 +22,12 @@ export interface HostsPort {
 export interface IpcDeps {
   hosts: HostsPort;
   rooms: { list(): Room[]; add(input: { hostAlias: string; path: string; name: string }): Room; remove(roomId: string): void };
-  bridge: { keyOf(officeAgentId: number): AgentKey | null; summaryOf(key: AgentKey): AgentSummary | null };
+  bridge: {
+    keyOf(officeAgentId: number): AgentKey | null;
+    summaryOf(key: AgentKey): AgentSummary | null;
+    /** O chat do agente foi aberto ou deixado: o usuário viu até o último evento (resumo de ausência). */
+    markSeen?(key: AgentKey): void;
+  };
   /** `office.store.broadcast`: uma mensagem para todas as páginas do escritório. */
   broadcast(message: Record<string, unknown>): void;
   /** Os Directories do escritório (as salas), para o `directoriesLoaded`. */
@@ -43,6 +48,8 @@ export interface Ipc {
   receive(channel: string, args: readonly unknown[]): void;
   /** O chat visível (`chat.setFocused`). */
   focusedKey(): AgentKey | null;
+  /** O resumo de ausência: vai para a página e fica até ela o dispensar (uma página nova também o recebe). */
+  showAway(text: string): void;
   /** Uma página nova: sem assinaturas e sem chat em foco. */
   resetRenderer(): void;
   dispose(): void;
@@ -135,6 +142,7 @@ export function createIpc(deps: IpcDeps): Ipc {
   /** Nome de cada agente, pelos welcomes e resumos (para os avisos). */
   const names = new Map<string, string>();
   let focused: AgentKey | null = null;
+  let away: string | null = null;
 
   function knownHost(alias: string): boolean {
     return deps.hosts.list().some((host) => host.alias === alias);
@@ -198,6 +206,7 @@ export function createIpc(deps: IpcDeps): Ipc {
     [IPC.chatKeyOf, ([id]) => deps.bridge.keyOf(positiveInt(id, 'Agente'))],
     [IPC.chatSummaryOf, ([key]) => deps.bridge.summaryOf(agentKeyArg(key))],
     [IPC.chatRequest, ([key, request]) => chatRequest(key, request)],
+    [IPC.awayGet, () => away],
   ]);
 
   function resetRenderer(): void {
@@ -217,7 +226,15 @@ export function createIpc(deps: IpcDeps): Ipc {
       subscriptions.delete(positiveInt(id, 'Assinatura'));
     }],
     [IPC.chatSetFocused, ([key]) => {
-      focused = key === null ? null : agentKeyArg(key);
+      const next = key === null ? null : agentKeyArg(key);
+      const previous = focused;
+      focused = next;
+      // Visto: o chat deixado (o que chegou enquanto ele estava aberto) e o aberto.
+      if (previous) deps.bridge.markSeen?.(previous);
+      if (next) deps.bridge.markSeen?.(next);
+    }],
+    [IPC.awayDismiss, () => {
+      away = null;
     }],
   ]);
 
@@ -300,6 +317,10 @@ export function createIpc(deps: IpcDeps): Ipc {
       }
     },
     focusedKey: () => (focused ? { ...focused } : null),
+    showAway(text) {
+      away = text;
+      deps.send(IPC.awayChanged, text);
+    },
     resetRenderer,
     dispose() {
       offClient();

@@ -12,6 +12,7 @@ import {
 import type { Cipher } from '@escritorio-ia/connection';
 import { listDirectories } from '../../../vendor/pixel-agents/server/src/directories.js';
 import { IPC, type IpcResult } from '../shared/channels.js';
+import { awayText, collectAway, watchAway } from './awaySummary.js';
 import { boot, type BootParts, type Booted } from './boot.js';
 import { createIpc, type Ipc } from './ipc.js';
 import {
@@ -36,6 +37,8 @@ let bootPromise: Promise<Booted> | null = null;
 let ipc: Ipc | null = null;
 let win: BrowserWindow | null = null;
 let quitState: 'running' | 'stopping' | 'done' = 'running';
+/** Para o resumo de ausência (o app está fechando). */
+let stopAway: (() => void) | null = null;
 let smokeExitCode = 0;
 const liveNotifications = new Set<Notification>();
 
@@ -203,11 +206,13 @@ const PROBE = `(async () => {
     hosts: ['list', 'connect', 'disconnect', 'onChange'],
     rooms: ['list', 'add', 'remove', 'listDirs'],
     chat: ['keyOf', 'summaryOf', 'request', 'subscribe', 'onAgentSummary', 'onResync', 'setFocused'],
+    away: ['get', 'dismiss', 'onChange'],
   };
   for (const [group, names] of Object.entries(shape)) {
     for (const name of names) if (typeof (api[group] || {})[name] !== 'function') problems.push(group + '.' + name + ' ausente');
   }
   if (typeof api.onOpenChat !== 'function') problems.push('onOpenChat ausente');
+  if ((await api.away.get()) !== null) problems.push('away.get sem conexão não é null');
   const rooms = await api.rooms.list();
   if (!Array.isArray(rooms)) problems.push('rooms.list não devolveu uma lista');
   const hosts = await api.hosts.list();
@@ -292,7 +297,15 @@ function watchSmoke(window: BrowserWindow, officeOrigin: string): void {
 
 /** Sair: desconecta os servidores (nenhum ssh.exe sobrevive) e fecha o escritório. Os agentes ficam no servidor. */
 async function stop(): Promise<void> {
+  stopAway?.();
+  stopAway = null;
   const booted = bootPromise ? await bootPromise.catch(() => null) : null;
+  // Com o app aberto, o usuário viu o que chegou de cada agente: o próximo resumo de ausência começa daqui.
+  try {
+    booted?.bridge.markAllSeen();
+  } catch (error) {
+    log('falha ao guardar o último evento visto', error);
+  }
   ipc?.dispose();
   ipc = null;
   await booted?.shutdown();
@@ -338,7 +351,17 @@ async function start(): Promise<void> {
     createUi,
     log,
   });
-  await bootPromise;
+  const booted = await bootPromise;
+  if (booted.autoConnected && quitState === 'running') {
+    // Um aviso por abertura do app, dentro do escritório (Ruling P4-R4), depois que os servidores conectam.
+    stopAway = watchAway({
+      hosts: booted.hosts,
+      autoConnected: booted.autoConnected,
+      compute: async () => awayText(await collectAway(booted.bridge.awayCandidates(), log)),
+      show: (text) => ipc?.showAway(text),
+      log,
+    });
+  }
 }
 
 function main(): void {

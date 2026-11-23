@@ -13,6 +13,7 @@ import { listDirectories } from '../../../vendor/pixel-agents/server/src/directo
 import { assignPaletteIfNeeded, getPaletteCount } from '../../../vendor/pixel-agents/server/src/paletteAssigner.js';
 import { claudeProvider } from '../../../vendor/pixel-agents/server/src/providers/index.js';
 import type { AgentState } from '../../../vendor/pixel-agents/server/src/types.js';
+import type { AwayCandidate, HistoryPage } from './awaySummary.js';
 import { lastSegment, roomIdFromPath, roomPath, writeJsonAtomic, type Room, type RoomStore } from './rooms.js';
 
 /** Um agente remoto: o servidor (alias do `~/.ssh/config`) e o id do agente no serviço. */
@@ -21,7 +22,10 @@ export interface AgentKey { hostAlias: string; agentId: string }
 export interface RemoteBridgeDeps {
   store: AgentStateStore;
   rooms: RoomStore;
-  /** `agents-ui.json`: personagem e assento de cada agente, pela chave `<host>/<agentId>`. */
+  /**
+   * `agents-ui.json`: personagem, assento e o último evento visto (`lastSeenSeq`, para o resumo de ausência) de cada
+   * agente, pela chave `<host>/<agentId>`.
+   */
   uiStateFile: string;
   /** O cliente conectado do servidor (para criar e fechar agentes), ou null se ele estiver offline. */
   clientFor(hostAlias: string): ServiceClient | null;
@@ -34,8 +38,11 @@ export function maxContextTokensFor(model: string): number {
   return model.includes('haiku-4-5') ? 200_000 : 1_000_000;
 }
 
-/** O que volta igual depois de reiniciar o app: o personagem (palette + repeat) e o assento. */
-interface Look { palette?: number; repeat?: number; seatId?: string }
+/**
+ * O que volta igual depois de reiniciar o app: o personagem (palette + repeat), o assento e o último evento que o
+ * usuário viu (gravado ao abrir o chat e ao fechar o app).
+ */
+interface Look { palette?: number; repeat?: number; seatId?: string; lastSeenSeq?: number }
 
 /** O que a ponte sabe de cada agente além do `AgentState` do vendor. */
 interface Tracked {
@@ -54,6 +61,8 @@ interface Tracked {
   requests: Map<string, RequestKind>;
   /** O último resumo do serviço (welcome, agent_updated ou a resposta do agent.create), para o chat. */
   summary: AgentSummary;
+  /** O maior `seq` deste agente que o app recebeu (o welcome vale como referência; ver `upsert`). */
+  lastSeq: number;
 }
 
 interface HostLink { client: ServiceClient | null; unsubscribe: Array<() => void>; offline: boolean }
@@ -220,6 +229,42 @@ export class RemoteBridge {
     return summary ? { ...summary, pending: [...(Array.isArray(summary.pending) ? summary.pending : [])] } : null;
   }
 
+  // ── Resumo de ausência (Task 7) ───────────────────────────────────────
+
+  /** O chat deste agente foi aberto (ou deixado): o usuário viu tudo até o último evento recebido. */
+  markSeen(key: AgentKey): void {
+    const t = this.agents.get(keyOfStrings(key.hostAlias, key.agentId));
+    if (t && this.noteSeen(t)) this.saveUi();
+  }
+
+  /** O app vai fechar: com ele aberto, o usuário viu o que chegou de cada agente (avisos, balões, chat). */
+  markAllSeen(): void {
+    let changed = false;
+    for (const t of this.agents.values()) if (this.noteSeen(t)) changed = true;
+    if (changed) this.saveUi();
+  }
+
+  /**
+   * Os agentes dos servidores conectados, para o resumo de ausência: o resumo atual, o último evento visto
+   * (`agents-ui.json`, null se este app nunca o mostrou) e uma leitura do histórico pelo cliente do servidor.
+   */
+  awayCandidates(): AwayCandidate[] {
+    const out: AwayCandidate[] = [];
+    for (const t of this.agents.values()) {
+      const link = this.hosts.get(t.key.hostAlias);
+      const client = this.clientFor(t.key.hostAlias);
+      if (!link || link.offline || !client) continue;
+      const agentId = t.key.agentId;
+      out.push({
+        summary: { ...t.summary, lastSeq: Math.max(t.summary.lastSeq, t.lastSeq) },
+        lastSeenSeq: this.ui[t.keyStr]?.lastSeenSeq ?? null,
+        history: (beforeSeq, limit) =>
+          client.request<HistoryPage>({ type: 'agent.history', agentId, beforeSeq, limit }),
+      });
+    }
+    return out;
+  }
+
   // ── Serviço → escritório ──────────────────────────────────────────────
 
   /** Cria os que faltam, atualiza os existentes e remove os que sumiram (ou estão fechados). */
@@ -250,6 +295,7 @@ export class RemoteBridge {
   private onEvent(hostAlias: string, envelope: EventEnvelope): void {
     const t = this.agents.get(keyOfStrings(hostAlias, envelope.agentId));
     if (!t) return; // ainda sem resumo: o próximo welcome ou agent_updated traz o estado
+    if (envelope.seq > t.lastSeq) t.lastSeq = envelope.seq;
     const agent = this.store.get(t.officeId);
     if (!agent) return;
     const event = envelope.event;
@@ -303,6 +349,8 @@ export class RemoteBridge {
     }
     existing.name = summary.name;
     existing.summary = summary;
+    // O welcome é a referência (o serviço pode ter recomeçado a contagem: resync); depois, só cresce.
+    existing.lastSeq = opts.reconcile ? summary.lastSeq : Math.max(existing.lastSeq, summary.lastSeq);
     this.setConfiguredModel(existing, summary.model);
     if (opts.reconcile) this.reconcile(existing, summary);
     return existing;
@@ -346,6 +394,7 @@ export class RemoteBridge {
     const t: Tracked = {
       key: { hostAlias, agentId: summary.agentId }, keyStr, officeId, roomId: room.roomId, name: summary.name,
       configuredModel: summary.model, liveModel: '', awaiting: false, requests: new Map(), summary,
+      lastSeq: summary.lastSeq,
     };
     this.agents.set(keyStr, t);
     this.byOffice.set(officeId, t);
@@ -537,7 +586,7 @@ export class RemoteBridge {
   // ── agents-ui.json e assentos ─────────────────────────────────────────
 
   private rememberLook(t: Tracked, agent: AgentState): void {
-    const next = lookOf(agent, this.ui[t.keyStr]?.seatId ?? agent.seatId);
+    const next = withSeen(lookOf(agent, this.ui[t.keyStr]?.seatId ?? agent.seatId), this.ui[t.keyStr]);
     if (sameLook(this.ui[t.keyStr], next)) return;
     this.ui[t.keyStr] = next;
     this.saveUi();
@@ -552,7 +601,7 @@ export class RemoteBridge {
       if (!t || !agent) continue;
       // Como o recordConversationLooks do vendor: só um assento de verdade substitui o lembrado.
       const seatId = typeof meta?.seatId === 'string' && meta.seatId !== '' ? meta.seatId : this.ui[t.keyStr]?.seatId;
-      const next = lookOf(agent, seatId);
+      const next = withSeen(lookOf(agent, seatId), this.ui[t.keyStr]);
       if (sameLook(this.ui[t.keyStr], next)) continue;
       this.ui[t.keyStr] = next;
       changed = true;
@@ -573,6 +622,14 @@ export class RemoteBridge {
     } catch (error) {
       console.error('[escritorio-ia] não foi possível atualizar os assentos do escritório:', error);
     }
+  }
+
+  /** Até onde o usuário viu este agente; true se mudou (falta gravar). */
+  private noteSeen(t: Tracked): boolean {
+    const current = this.ui[t.keyStr];
+    if (current?.lastSeenSeq === t.lastSeq) return false;
+    this.ui[t.keyStr] = { ...current, lastSeenSeq: t.lastSeq };
+    return true;
   }
 
   private saveUi(): void {
@@ -613,8 +670,14 @@ function lookOf(agent: AgentState, seatId: string | undefined): Look {
   };
 }
 
+/** O personagem e o assento novos, mantendo o último evento visto. */
+function withSeen(look: Look, previous: Look | undefined): Look {
+  return previous?.lastSeenSeq !== undefined ? { ...look, lastSeenSeq: previous.lastSeenSeq } : look;
+}
+
 function sameLook(a: Look | undefined, b: Look): boolean {
-  return !!a && a.palette === b.palette && a.repeat === b.repeat && a.seatId === b.seatId;
+  return !!a && a.palette === b.palette && a.repeat === b.repeat && a.seatId === b.seatId
+    && a.lastSeenSeq === b.lastSeenSeq;
 }
 
 function readUi(file: string): Record<string, Look> {
@@ -633,6 +696,7 @@ function readUi(file: string): Record<string, Look> {
     if (Number.isInteger(v.palette) && (v.palette as number) >= 0) look.palette = v.palette as number;
     if (Number.isInteger(v.repeat) && (v.repeat as number) >= 0) look.repeat = v.repeat as number;
     if (typeof v.seatId === 'string' && v.seatId !== '') look.seatId = v.seatId;
+    if (Number.isSafeInteger(v.lastSeenSeq) && (v.lastSeenSeq as number) >= 0) look.lastSeenSeq = v.lastSeenSeq as number;
     ui[key] = look;
   }
   return ui;

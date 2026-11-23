@@ -15,18 +15,24 @@ export const IPC = {
   chatRequest: 'chat:request',
   /** O último resumo do agente visto pelo app (a gaveta de chat abre com ele). */
   chatSummaryOf: 'chat:summaryOf',
+  /** O resumo de ausência ainda não dispensado (ou null). */
+  awayGet: 'app:awayGet',
   // renderer → main, sem resposta (ipcRenderer.send / ipcMain.on)
   /** O preload acabou de carregar: uma página nova (ou recarregada) começa sem assinaturas nem chat em foco. */
   rendererReady: 'app:rendererReady',
   chatSubscribe: 'chat:subscribe',
   chatUnsubscribe: 'chat:unsubscribe',
   chatSetFocused: 'chat:setFocused',
+  /** O usuário dispensou o resumo de ausência. */
+  awayDismiss: 'app:awayDismiss',
   // main → renderer (webContents.send)
   hostsChanged: 'hosts:changed',
   chatEvent: 'chat:event',
   chatAgent: 'chat:agent',
   chatResync: 'chat:resync',
   openChat: 'app:openChat',
+  /** O resumo de ausência (um por abertura do app). */
+  awayChanged: 'app:away',
 } as const;
 
 /** A resposta de todo `invoke`: o erro chega à página com a mensagem original (pt-BR) e o código do serviço. */

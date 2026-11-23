@@ -20,6 +20,11 @@ export interface BootParts {
 export interface Booted extends BootParts {
   /** Desconecta os servidores (nenhum ssh.exe sobrevive) e fecha o escritório; uma vez só. */
   shutdown(): Promise<void>;
+  /**
+   * O fim da conexão automática (resolve também quando ela falha), para o resumo de ausência; null no modo de
+   * verificação, que não conecta.
+   */
+  autoConnected: Promise<void> | null;
 }
 
 export interface BootDeps {
@@ -154,9 +159,10 @@ export async function boot(deps: BootDeps): Promise<Booted> {
     throw error;
   }
 
+  let autoConnected: Promise<void> | null = null;
   if (!deps.smoke) {
     // A janela já está de pé; as conexões vêm depois, uma de cada vez (HostManager).
-    manager.autoConnect().catch((error: unknown) => log('falha na conexão automática', error));
+    autoConnected = manager.autoConnect().catch((error: unknown) => log('falha na conexão automática', error));
   }
-  return { ...parts, shutdown };
+  return { ...parts, shutdown, autoConnected };
 }

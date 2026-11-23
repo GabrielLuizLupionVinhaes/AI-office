@@ -77,6 +77,13 @@ const api: EscritorioApi = {
     },
   },
   onOpenChat: (fn) => listen(IPC.openChat, (officeAgentId) => fn(officeAgentId as number)),
+  away: {
+    get: () => invoke<string | null>(IPC.awayGet),
+    dismiss: () => {
+      ipcRenderer.send(IPC.awayDismiss);
+    },
+    onChange: (fn) => listen(IPC.awayChanged, (text) => fn(typeof text === 'string' ? text : null)),
+  },
 };
 
 // Uma página nova (ou recarregada) começa do zero no main: sem assinaturas antigas nem chat em foco.

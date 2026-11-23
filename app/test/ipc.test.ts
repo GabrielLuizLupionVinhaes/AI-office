@@ -348,4 +348,32 @@ describe('ipc', () => {
     ]);
     expect(a.requests).toEqual([{ type: 'agent.interrupt', agentId: 'ag-1' }]);
   });
+  it('keeps the away notice for the page until it is dismissed', async () => {
+    const ipc = createIpc(deps());
+    expect(await ipc.handle(IPC.awayGet, [])).toEqual({ ok: true, value: null });
+
+    ipc.showAway('Enquanto você estava fora: 2 terminaram.');
+    expect(sent).toContainEqual([IPC.awayChanged, 'Enquanto você estava fora: 2 terminaram.']);
+    // A page that loads later (or reloads) still gets it.
+    ipc.receive(IPC.rendererReady, []);
+    expect(await ipc.handle(IPC.awayGet, [])).toEqual({ ok: true, value: 'Enquanto você estava fora: 2 terminaram.' });
+
+    ipc.receive(IPC.awayDismiss, []);
+    expect(await ipc.handle(IPC.awayGet, [])).toEqual({ ok: true, value: null });
+  });
+
+  it('opening and leaving a chat marks its agent as seen', () => {
+    const seen: AgentKey[] = [];
+    const base = deps();
+    const ipc = createIpc({ ...base, bridge: { ...base.bridge, markSeen: (key) => { seen.push(key); } } });
+    const a1 = { hostAlias: 'vps-a', agentId: 'a1' };
+    const a2 = { hostAlias: 'vps-a', agentId: 'a2' };
+    ipc.receive(IPC.chatSetFocused, [a1]);
+    expect(seen).toEqual([a1]);
+    ipc.receive(IPC.chatSetFocused, [a2]); // switching: the one left and the one opened
+    ipc.receive(IPC.chatSetFocused, [null]);
+    ipc.receive(IPC.chatSetFocused, [{ hostAlias: '', agentId: 'x' }]); // malformed: ignored
+    expect(seen).toEqual([a1, a1, a2, a2]);
+    expect(ipc.focusedKey()).toBeNull();
+  });
 });
