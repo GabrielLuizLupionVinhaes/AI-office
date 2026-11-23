@@ -36,7 +36,7 @@ class FakeClient {
 }
 
 function hostView(alias: string, status: HostStatus): HostView {
-  return { alias, hostName: `${alias}.example`, user: 'dev', status, inUse: false, rememberedPassword: false };
+  return { alias, hostName: `${alias}.example`, user: 'dev', status, inUse: false, rememberedPassword: false, keyAuth: false };
 }
 
 function envelope(agentId: string, seq: number, event: EventEnvelope['event'] = { type: 'state', state: 'working' }): EventEnvelope {
@@ -142,6 +142,11 @@ describe('ipc', () => {
     const history: ClientRequest = { type: 'agent.history', agentId: 'ag-1', beforeSeq: null, limit: 200 };
     expect((await ipc.handle(IPC.chatRequest, [{ hostAlias: 'vps-b', agentId: 'ag-1' }, history])).ok).toBe(true);
     expect(b.requests).toEqual([history]);
+
+    // The effort of the chat's own agent goes through like the model and the mode.
+    const effort: ClientRequest = { type: 'agent.setEffort', agentId: 'ag-1', effort: 'high' };
+    expect((await ipc.handle(IPC.chatRequest, [{ hostAlias: 'vps-a', agentId: 'ag-1' }, effort])).ok).toBe(true);
+    expect(a.requests.at(-1)).toEqual(effort);
 
     // host.info has no agentId: the chat needs it for the model list.
     expect((await ipc.handle(IPC.chatRequest, [{ hostAlias: 'vps-a', agentId: 'ag-1' }, { type: 'host.info' }])).ok)

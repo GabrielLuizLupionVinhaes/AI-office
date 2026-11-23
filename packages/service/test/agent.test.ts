@@ -242,7 +242,7 @@ describe('Agent', () => {
     expect(agent.respond('p1', { kind: 'approve_plan', mode: 'acceptEdits' })).toEqual({ ok: true });
     // Registro, aviso e gravação na hora; a troca no CLI vai junto da resposta ao pedido.
     expect(agent.record.permissionMode).toBe('acceptEdits');
-    expect(events().at(-1)).toEqual({ type: 'settings', model: 'haiku', permissionMode: 'acceptEdits' });
+    expect(events().at(-1)).toEqual({ type: 'settings', model: 'haiku', permissionMode: 'acceptEdits', effort: null });
     expect(saved.at(-1)).toMatchObject({ permissionMode: 'acceptEdits' });
     await until(stateIs(agent, 'idle'), 'fim do turno');
 
@@ -269,12 +269,68 @@ describe('Agent', () => {
     expect(query.calls.setPermissionMode).toEqual(['plan']);
     expect(query.calls.setModel).toEqual(['sonnet']);
     expect(events().filter((e) => e.type === 'settings')).toEqual([
-      { type: 'settings', model: 'opus', permissionMode: 'default' },
-      { type: 'settings', model: 'opus', permissionMode: 'plan' },
-      { type: 'settings', model: 'sonnet', permissionMode: 'plan' },
+      { type: 'settings', model: 'opus', permissionMode: 'default', effort: null },
+      { type: 'settings', model: 'opus', permissionMode: 'plan', effort: null },
+      { type: 'settings', model: 'sonnet', permissionMode: 'plan', effort: null },
     ]);
     expect(agent.summary).toMatchObject({ model: 'sonnet', permissionMode: 'plan' });
     expect(saved.at(-1)).toMatchObject({ model: 'sonnet', permissionMode: 'plan' });
+  });
+
+  it('a new agent starts without an effort option (the model default) and reports effort null', async () => {
+    const { fake, agent } = setup();
+    expect(agent.summary.effort).toBeNull();
+    agent.send('oi');
+    expect(fake.queries[0]!.options).not.toHaveProperty('effort');
+  });
+
+  it('setEffort reaches the live query as the effortLevel flag setting and emits settings', async () => {
+    const { fake, agent, events, saved } = setup();
+    agent.send('oi');
+    await until(stateIs(agent, 'idle'), 'fim do turno');
+    const query = fake.queries[0]!;
+
+    await agent.setEffort('high');
+    await agent.setEffort(null); // volta ao padrão do modelo
+
+    expect(query.calls.applyFlagSettings).toEqual([{ effortLevel: 'high' }, { effortLevel: null }]);
+    expect(events().filter((e) => e.type === 'settings')).toEqual([
+      { type: 'settings', model: 'haiku', permissionMode: 'default', effort: 'high' },
+      { type: 'settings', model: 'haiku', permissionMode: 'default', effort: null },
+    ]);
+    expect(agent.summary.effort).toBeNull();
+    expect(saved.at(-1)).toMatchObject({ effort: null });
+  });
+
+  it('setEffort without a process only records it, and the next process starts with it', async () => {
+    const { fake, agent, saved } = setup();
+    await agent.setEffort('max');
+    expect(fake.queries).toHaveLength(0);
+    expect(agent.summary.effort).toBe('max');
+    expect(saved.at(-1)).toMatchObject({ effort: 'max' });
+
+    agent.send('oi');
+    expect(fake.queries[0]!.options.effort).toBe('max');
+    expect(fake.queries[0]!.calls.applyFlagSettings).toEqual([]);
+  });
+
+  it('setEffort records the level even when the live query rejects it', async () => {
+    const { fake, agent, events } = setup();
+    agent.send('oi');
+    await until(stateIs(agent, 'idle'), 'fim do turno');
+    const query = fake.queries[0]!;
+    vi.spyOn(query, 'applyFlagSettings').mockRejectedValueOnce(new Error('recusado'));
+
+    await expect(agent.setEffort('low')).rejects.toThrow('recusado');
+    expect(agent.summary.effort).toBe('low');
+    expect(events().at(-1)).toEqual({ type: 'settings', model: 'haiku', permissionMode: 'default', effort: 'low' });
+  });
+
+  it('a record saved before effort existed (no field) reads as the model default', async () => {
+    const { fake, agent } = setup({ record: { effort: undefined } });
+    expect(agent.summary.effort).toBeNull();
+    agent.send('oi');
+    expect(fake.queries[0]!.options).not.toHaveProperty('effort');
   });
 
   it('setMode rejects bypassPermissions on root and non-root hosts (phase 1)', async () => {

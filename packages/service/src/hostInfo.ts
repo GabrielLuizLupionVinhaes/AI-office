@@ -1,5 +1,5 @@
 import type { Query } from '@anthropic-ai/claude-agent-sdk';
-import { PROTOCOL_VERSION, type HostInfo, type PermissionModeId } from '@escritorio-ia/protocol';
+import { EFFORT_LEVELS, PROTOCOL_VERSION, type EffortLevel, type HostInfo, type PermissionModeId } from '@escritorio-ia/protocol';
 import { ServiceError } from './errors.js';
 import { createInputQueue } from './inputQueue.js';
 import { SDK_PRESET, type SdkAdapter } from './sdk.js';
@@ -8,6 +8,13 @@ const CACHE_MS = 600_000;
 const PROBE_TIMEOUT_MS = 30_000;
 // Fase 1: bypassPermissions nunca é oferecido, em nenhum host.
 const PERMISSION_MODES: PermissionModeId[] = ['default', 'acceptEdits', 'plan', 'auto'];
+
+/** Os níveis de esforço do modelo que o protocolo conhece, na ordem do menor ao maior; nenhum sem esforço. */
+function effortLevelsOf(model: { supportsEffort?: boolean; supportedEffortLevels?: readonly string[] }): EffortLevel[] {
+  if (model.supportsEffort !== true) return [];
+  const offered = new Set(model.supportedEffortLevels ?? []);
+  return EFFORT_LEVELS.filter((level) => offered.has(level));
+}
 
 export interface HostInfoDeps {
   sdk: SdkAdapter; homeDir: string; isRoot: boolean; user: string; hostname: string;
@@ -30,7 +37,10 @@ export function createHostInfo(deps: HostInfoDeps): () => Promise<HostInfo> {
       hostname: deps.hostname, user: deps.user, isRoot: deps.isRoot, serviceVersion: deps.serviceVersion,
       protocolVersion: PROTOCOL_VERSION, sdkVersion: deps.sdkVersion, claudeCodeVersion: deps.claudeCodeVersion(),
       subscriptionType: account.subscriptionType ?? null,
-      models: models.map((m) => ({ value: m.value, displayName: m.displayName, supportsAutoMode: m.supportsAutoMode === true })),
+      models: models.map((m) => ({
+        value: m.value, displayName: m.displayName, supportsAutoMode: m.supportsAutoMode === true,
+        effortLevels: effortLevelsOf(m),
+      })),
       permissionModes: [...PERMISSION_MODES],
     };
   }

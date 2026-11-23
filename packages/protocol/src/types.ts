@@ -1,6 +1,9 @@
 export const PROTOCOL_VERSION = 1;
 export const PERMISSION_MODES = ['default', 'acceptEdits', 'plan', 'auto', 'bypassPermissions'] as const;
 export type PermissionModeId = (typeof PERMISSION_MODES)[number];
+/** Os níveis de esforço do Claude Code (`/effort`), do menor ao maior. */
+export const EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
+export type EffortLevel = (typeof EFFORT_LEVELS)[number];
 export type AgentState = 'idle' | 'working' | 'waiting' | 'sleeping' | 'error' | 'closed';
 export type RequestKind = 'permission' | 'question' | 'plan';
 
@@ -24,12 +27,15 @@ export type AgentEvent =
   | { type: 'request_resolved'; requestId: string; outcome: 'allowed' | 'denied' | 'answered' | 'cancelled' }
   | { type: 'turn_end'; subtype: string; isError: boolean; durationMs: number; costUsd: number | null; resultText: string | null }
   | { type: 'context'; usedTokens: number }
-  | { type: 'settings'; model: string; permissionMode: PermissionModeId }
+  /** `effort` null: o padrão do modelo. Ausente nos eventos de serviços 0.1.0 (sem esforço). */
+  | { type: 'settings'; model: string; permissionMode: PermissionModeId; effort?: EffortLevel | null }
   | { type: 'notice'; level: 'info' | 'warn' | 'error'; code: NoticeCode; message: string };
 export interface EventEnvelope { agentId: string; seq: number; at: number; event: AgentEvent }
 
 export interface AgentSummary {
   agentId: string; name: string; cwd: string; sessionId: string | null; model: string; permissionMode: PermissionModeId;
+  /** O esforço escolhido (null: o padrão do modelo). Ausente em serviços 0.1.0. */
+  effort?: EffortLevel | null;
   state: AgentState; pending: PendingRequest[]; createdAt: string; lastActivityAt: string; lastSeq: number;
 }
 export type Decision =
@@ -39,7 +45,11 @@ export type Decision =
   | { kind: 'approve_plan'; mode: 'default' | 'acceptEdits' }
   | { kind: 'reject_plan'; message: string };
 
-export interface ModelOption { value: string; displayName: string; supportsAutoMode: boolean }
+export interface ModelOption {
+  value: string; displayName: string; supportsAutoMode: boolean;
+  /** Os níveis de esforço que o modelo aceita (vazio: sem esforço). Ausente em serviços 0.1.0. */
+  effortLevels?: EffortLevel[];
+}
 export interface HostInfo {
   hostname: string; user: string; isRoot: boolean; serviceVersion: string; protocolVersion: number;
   sdkVersion: string; claudeCodeVersion: string | null; subscriptionType: string | null;
@@ -53,11 +63,16 @@ export type ClientRequest =
   | { type: 'fs.listDirs'; path: string }
   | { type: 'sessions.list'; dir: string; offset: number; limit: number }
   | { type: 'agent.list' }
-  | { type: 'agent.create'; name: string; cwd: string; model: string; permissionMode: PermissionModeId; resume?: { sessionId: string; fork: boolean } }
+  | {
+    type: 'agent.create'; name: string; cwd: string; model: string; permissionMode: PermissionModeId;
+    effort?: EffortLevel | null; resume?: { sessionId: string; fork: boolean };
+  }
   | { type: 'agent.send'; agentId: string; text: string }
   | { type: 'agent.interrupt'; agentId: string }
   | { type: 'agent.setModel'; agentId: string; model: string }
   | { type: 'agent.setMode'; agentId: string; mode: PermissionModeId }
+  /** null volta ao padrão do modelo. */
+  | { type: 'agent.setEffort'; agentId: string; effort: EffortLevel | null }
   | { type: 'agent.respond'; agentId: string; requestId: string; decision: Decision }
   | { type: 'agent.history'; agentId: string; beforeSeq: number | null; limit: number }
   | { type: 'agent.close'; agentId: string };
@@ -83,6 +98,7 @@ export interface RequestResultMap {
   'agent.interrupt': Record<string, never>;
   'agent.setModel': Record<string, never>;
   'agent.setMode': Record<string, never>;
+  'agent.setEffort': Record<string, never>;
   'agent.respond': Record<string, never>;
   'agent.history': { events: EventEnvelope[]; hasMore: boolean };
   'agent.close': Record<string, never>;

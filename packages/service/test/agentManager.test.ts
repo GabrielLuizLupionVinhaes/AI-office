@@ -50,6 +50,15 @@ describe('AgentManager', () => {
     expect(manager.list().map((a) => a.agentId)).toEqual([summary.agentId]);
   });
 
+  it('create keeps the chosen effort (null when not given) in the summary and the saved record', async () => {
+    const { dataDir, manager } = setup();
+    const plain = await manager.create(input);
+    const tuned = await manager.create({ ...input, name: 'A2', effort: 'xhigh' });
+    expect(plain.effort).toBeNull();
+    expect(tuned.effort).toBe('xhigh');
+    expect(readSaved(dataDir).map((r) => r.effort)).toEqual([null, 'xhigh']);
+  });
+
   it('create rejects a relative cwd', async () => {
     const { manager } = setup();
     await expect(manager.create({ ...input, cwd: 'relativo' })).rejects.toMatchObject({ code: 'bad_request' });

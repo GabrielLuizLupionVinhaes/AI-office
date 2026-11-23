@@ -1,9 +1,10 @@
 import { z } from 'zod';
-import { PERMISSION_MODES } from './types.js';
+import { EFFORT_LEVELS, PERMISSION_MODES } from './types.js';
 import type { ClientMessage } from './types.js';
 
 const str = z.string().min(1);
 const permissionMode = z.enum(PERMISSION_MODES);
+const effort = z.enum(EFFORT_LEVELS).nullable();
 
 const decision = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('allow'), scope: z.enum(['once', 'session', 'project']) }),
@@ -29,12 +30,14 @@ const clientRequest = z.discriminatedUnion('type', [
     cwd: str,
     model: str,
     permissionMode,
+    effort: effort.optional(),
     resume: z.object({ sessionId: str, fork: z.boolean() }).optional(),
   }),
   z.object({ type: z.literal('agent.send'), agentId: str, text: str }),
   z.object({ type: z.literal('agent.interrupt'), agentId: str }),
   z.object({ type: z.literal('agent.setModel'), agentId: str, model: str }),
   z.object({ type: z.literal('agent.setMode'), agentId: str, mode: permissionMode }),
+  z.object({ type: z.literal('agent.setEffort'), agentId: str, effort }),
   z.object({ type: z.literal('agent.respond'), agentId: str, requestId: str, decision }),
   z.object({
     type: z.literal('agent.history'),

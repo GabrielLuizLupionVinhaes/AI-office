@@ -1,5 +1,5 @@
 import type { PermissionResult, Query, SDKMessage } from '@anthropic-ai/claude-agent-sdk';
-import type { AgentEvent, AgentState, AgentSummary, Decision, PermissionModeId } from '@escritorio-ia/protocol';
+import type { AgentEvent, AgentState, AgentSummary, Decision, EffortLevel, PermissionModeId } from '@escritorio-ia/protocol';
 import { ServiceError } from './errors.js';
 import type { EventLog } from './eventLog.js';
 import { createInputQueue, type InputQueue } from './inputQueue.js';
@@ -11,6 +11,8 @@ export interface AgentRecord {
   agentId: string; name: string; cwd: string; sessionId: string | null; model: string;
   permissionMode: PermissionModeId; createdAt: string; lastActivityAt: string;
   resumeFrom: { sessionId: string; fork: boolean } | null; closed: boolean;
+  /** O esforço escolhido; null ou ausente (registros de antes do esforço): o padrão do modelo. */
+  effort?: EffortLevel | null;
 }
 
 export interface AgentDeps {
@@ -74,7 +76,7 @@ export class Agent {
     const r = this.record;
     return {
       agentId: r.agentId, name: r.name, cwd: r.cwd, sessionId: r.sessionId, model: r.model,
-      permissionMode: r.permissionMode, state: this.state, pending: this.broker.pending(),
+      permissionMode: r.permissionMode, effort: r.effort ?? null, state: this.state, pending: this.broker.pending(),
       createdAt: r.createdAt, lastActivityAt: r.lastActivityAt, lastSeq: this.log.lastSeq,
     };
   }
@@ -114,6 +116,15 @@ export class Agent {
     await this.applySettings(this.run?.query.setPermissionMode(mode));
   }
 
+  /**
+   * O esforço (null: o padrão do modelo). Na query viva vai como a configuração `effortLevel` da sessão; o próximo
+   * processo já sobe com ele. Um nível que o modelo não tem é rebaixado pelo próprio Claude Code.
+   */
+  async setEffort(effort: EffortLevel | null): Promise<void> {
+    this.record.effort = effort;
+    await this.applySettings(this.run?.query.applyFlagSettings({ effortLevel: effort }));
+  }
+
   respond(requestId: string, decision: Decision): { ok: true } | { ok: false; error: string } {
     const result = this.broker.respond(requestId, decision);
     if (!result.ok) return result;
@@ -150,6 +161,7 @@ export class Agent {
         cwd: r.cwd,
         model: r.model,
         permissionMode: r.permissionMode, // a retomada não restaura o modo salvo
+        ...(r.effort ? { effort: r.effort } : {}), // nem o esforço
         canUseTool: (toolName, toolInput, options) =>
           this.broker.ask(toolName, toolInput, options) as Promise<PermissionResult>,
         ...(resume ? { resume, forkSession: r.resumeFrom?.fork ?? false } : {}),
@@ -228,7 +240,8 @@ export class Agent {
 
   /** O evento `settings` com a configuração do registro, que é gravado (onChange). */
   private recordSettings(): void {
-    this.log.append({ type: 'settings', model: this.record.model, permissionMode: this.record.permissionMode });
+    const r = this.record;
+    this.log.append({ type: 'settings', model: r.model, permissionMode: r.permissionMode, effort: r.effort ?? null });
     this.onChange(this);
   }
 

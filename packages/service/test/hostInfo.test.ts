@@ -32,13 +32,29 @@ describe('createHostInfo', () => {
     const { fake, info } = setup(false);
     const result = await info();
     expect(result.models).toEqual(
-      fake.models.map((m) => ({ value: m.value, displayName: m.displayName, supportsAutoMode: m.supportsAutoMode === true })),
+      fake.models.map((m) => ({
+        value: m.value, displayName: m.displayName, supportsAutoMode: m.supportsAutoMode === true,
+        effortLevels: m.supportsEffort ? m.supportedEffortLevels : [],
+      })),
     );
+    expect(result.models.find((m) => m.value === 'sonnet')?.effortLevels).toEqual(['low', 'medium', 'high']);
+    expect(result.models.find((m) => m.value === 'haiku')?.effortLevels).toEqual([]);
     expect(result).toMatchObject({
       hostname: 'srv', user: 'u', serviceVersion: '1.2.3', protocolVersion: 1, sdkVersion: '0.3.330',
       claudeCodeVersion: '2.5.0', subscriptionType: 'Claude Ultra',
     });
     expect(JSON.stringify(result)).not.toContain('pessoa@example.com');
+  });
+
+  it('keeps only the known effort levels, in order, and none when the model has no effort', async () => {
+    const { fake, info } = setup(false);
+    fake.models = [
+      { value: 'a', displayName: 'A', description: 'A', supportsEffort: true, supportedEffortLevels: ['max', 'turbo', 'low'] as never },
+      { value: 'b', displayName: 'B', description: 'B', supportsEffort: false, supportedEffortLevels: ['low'] },
+      { value: 'c', displayName: 'C', description: 'C', supportsEffort: true },
+    ];
+    const result = await info();
+    expect(result.models.map((m) => m.effortLevels)).toEqual([['low', 'max'], [], []]);
   });
 
   it('never sends a message to the probe and closes it', async () => {

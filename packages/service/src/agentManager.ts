@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
-import type { AgentEvent, AgentSummary, EventEnvelope, PermissionModeId } from '@escritorio-ia/protocol';
+import type { AgentEvent, AgentSummary, EffortLevel, EventEnvelope, PermissionModeId } from '@escritorio-ia/protocol';
 import { Agent, type AgentRecord } from './agent.js';
 import { AgentStore } from './agentStore.js';
 import { ServiceError } from './errors.js';
@@ -16,6 +16,7 @@ export interface ManagerDeps {
 
 export interface CreateInput {
   name: string; cwd: string; model: string; permissionMode: PermissionModeId;
+  effort?: EffortLevel | null;
   resume?: { sessionId: string; fork: boolean };
 }
 
@@ -70,7 +71,7 @@ export class AgentManager {
     const record: AgentRecord = {
       agentId: randomUUID(), name: input.name, cwd: input.cwd, sessionId: null, model: input.model,
       permissionMode: input.permissionMode, createdAt: now, lastActivityAt: now,
-      resumeFrom: input.resume ? { ...input.resume } : null, closed: false,
+      resumeFrom: input.resume ? { ...input.resume } : null, closed: false, effort: input.effort ?? null,
     };
     const log = this.makeLog(record.agentId);
     log.load();

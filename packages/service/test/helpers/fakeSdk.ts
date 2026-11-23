@@ -26,7 +26,10 @@ export interface FakeTurn {
 
 export interface FakeQuery extends Query {
   options: Options;
-  calls: { interrupt: number; setModel: string[]; setPermissionMode: string[]; close: number };
+  calls: {
+    interrupt: number; setModel: string[]; setPermissionMode: string[]; close: number;
+    applyFlagSettings: Array<Record<string, unknown>>;
+  };
   /** A entrada (prompt) acabou; como o CLI, a query só lê a entrada seguinte depois do turno em andamento. */
   inputEnded: boolean;
   /** Faz o iterador de mensagens lançar `error`, como numa queda do processo. */
@@ -92,10 +95,19 @@ export function createFakeSdk(): FakeSdk {
     sessions: [],
     history: new Map(),
     models: [
-      { value: 'default', displayName: 'Default (recommended)', description: 'Modelo recomendado', supportsAutoMode: true },
-      { value: 'opus', displayName: 'Opus 5.5', description: 'Opus 5.5', supportsAutoMode: true },
+      {
+        value: 'default', displayName: 'Default (recommended)', description: 'Modelo recomendado', supportsAutoMode: true,
+        supportsEffort: true, supportedEffortLevels: ['low', 'medium', 'high', 'xhigh', 'max'],
+      },
+      {
+        value: 'opus', displayName: 'Opus 5.5', description: 'Opus 5.5', supportsAutoMode: true,
+        supportsEffort: true, supportedEffortLevels: ['low', 'medium', 'high', 'xhigh', 'max'],
+      },
       { value: 'fable', displayName: 'Fable 5.2', description: 'Fable 5.2', supportsAutoMode: true },
-      { value: 'sonnet', displayName: 'Sonnet 5.5', description: 'Sonnet 5.5', supportsAutoMode: true },
+      {
+        value: 'sonnet', displayName: 'Sonnet 5.5', description: 'Sonnet 5.5', supportsAutoMode: true,
+        supportsEffort: true, supportedEffortLevels: ['low', 'medium', 'high'],
+      },
       { value: 'haiku', displayName: 'Haiku 5.5', description: 'Haiku 5.5', supportsAutoMode: true },
       { value: 'claude-haiku-4-5', displayName: 'Haiku 4.5', description: 'Haiku 4.5', supportsAutoMode: false },
     ],
@@ -120,7 +132,10 @@ function textOf(msg: SDKUserMessage): string {
 }
 
 class FakeQueryImpl {
-  readonly calls = { interrupt: 0, setModel: [] as string[], setPermissionMode: [] as string[], close: 0 };
+  readonly calls = {
+    interrupt: 0, setModel: [] as string[], setPermissionMode: [] as string[], close: 0,
+    applyFlagSettings: [] as Array<Record<string, unknown>>,
+  };
   inputEnded = false;
   private readonly buffered: SDKMessage[] = [];
   private readonly readers: Reader[] = [];
@@ -174,6 +189,10 @@ class FakeQueryImpl {
 
   async setPermissionMode(mode: PermissionMode): Promise<void> {
     this.calls.setPermissionMode.push(mode);
+  }
+
+  async applyFlagSettings(settings: Record<string, unknown>): Promise<void> {
+    this.calls.applyFlagSettings.push({ ...settings });
   }
 
   close(): void {

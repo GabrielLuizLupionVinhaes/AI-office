@@ -35,6 +35,10 @@ export function createDispatcher(deps: { manager: AgentManager; sdk: SdkAdapter;
       await manager.get(r.agentId).setMode(r.mode);
       return {};
     },
+    'agent.setEffort': async (r) => {
+      await manager.get(r.agentId).setEffort(r.effort);
+      return {};
+    },
     'agent.respond': async (r) => {
       const result = manager.get(r.agentId).respond(r.requestId, r.decision);
       if (!result.ok) throw new ServiceError('bad_request', `Resposta recusada: ${result.error}.`);

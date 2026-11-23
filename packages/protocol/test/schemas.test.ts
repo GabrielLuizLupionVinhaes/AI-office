@@ -44,6 +44,26 @@ describe('parseClientMessage', () => {
     expect(parseClientMessage(mk(100)).ok).toBe(true);
   });
 
+  it('accepts agent.setEffort with each level and with null (the model default)', () => {
+    for (const effort of ['low', 'medium', 'high', 'xhigh', 'max', null]) {
+      const r = parseClientMessage(req({ type: 'agent.setEffort', agentId: 'a', effort }));
+      expect(r.ok, String(effort)).toBe(true);
+    }
+  });
+
+  it('rejects agent.setEffort with an unknown level or without the field', () => {
+    expect(parseClientMessage(req({ type: 'agent.setEffort', agentId: 'a', effort: 'ultra' })).ok).toBe(false);
+    expect(parseClientMessage(req({ type: 'agent.setEffort', agentId: 'a' })).ok).toBe(false);
+  });
+
+  it('accepts agent.create with or without effort', () => {
+    const base = { type: 'agent.create', name: 'n', cwd: '/x', model: 'default', permissionMode: 'default' };
+    expect(parseClientMessage(req(base)).ok).toBe(true);
+    expect(parseClientMessage(req({ ...base, effort: 'high' })).ok).toBe(true);
+    expect(parseClientMessage(req({ ...base, effort: null })).ok).toBe(true);
+    expect(parseClientMessage(req({ ...base, effort: 'ultra' })).ok).toBe(false);
+  });
+
   it('rejects history limit above 500', () => {
     const r = parseClientMessage(req({ type: 'agent.history', agentId: 'a', beforeSeq: null, limit: 501 }));
     expect(r.ok).toBe(false);
@@ -55,9 +75,9 @@ describe('RequestResultMap', () => {
     const keys = {
       'host.info': true, 'fs.listDirs': true, 'sessions.list': true, 'agent.list': true, 'agent.create': true,
       'agent.send': true, 'agent.interrupt': true, 'agent.setModel': true, 'agent.setMode': true,
-      'agent.respond': true, 'agent.history': true, 'agent.close': true,
+      'agent.setEffort': true, 'agent.respond': true, 'agent.history': true, 'agent.close': true,
     } satisfies Record<ClientRequest['type'], true>;
     const same: Record<keyof RequestResultMap, true> = keys;
-    expect(Object.keys(same)).toHaveLength(12);
+    expect(Object.keys(same)).toHaveLength(13);
   });
 });
