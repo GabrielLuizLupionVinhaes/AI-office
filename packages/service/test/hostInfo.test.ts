@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import { ServiceError } from '../src/errors.js';
 import { createHostInfo } from '../src/hostInfo.js';
+import type { SdkAdapter } from '../src/sdk.js';
 import { createFakeSdk } from './helpers/fakeSdk.js';
 
 function setup(isRoot: boolean, now?: () => number) {
@@ -51,6 +53,36 @@ describe('createHostInfo', () => {
     // Sem mensagem na entrada o FakeSdk não emite nem o init: o fluxo só termina porque a sonda foi fechada.
     expect(await probe.next()).toEqual({ value: undefined, done: true });
   });
+
+  it('a probe that never answers times out, is closed and the next call retries', async () => {
+    const fake = createFakeSdk();
+    let hang = true;
+    const sdk: SdkAdapter = {
+      ...fake.sdk,
+      query: (params) => {
+        const query = fake.sdk.query(params);
+        if (hang) query.initializationResult = () => new Promise(() => undefined); // o CLI nunca responde
+        return query;
+      },
+    };
+    const info = createHostInfo({
+      sdk, homeDir: '/home/u', isRoot: false, user: 'u', hostname: 'srv', serviceVersion: '1.2.3',
+      sdkVersion: '0.3.330', claudeCodeVersion: () => null, probeTimeoutMs: 20,
+    });
+
+    const first = info();
+    await expect(first).rejects.toBeInstanceOf(ServiceError);
+    await expect(first).rejects.toMatchObject({
+      code: 'internal', message: 'Tempo esgotado ao consultar o Claude Code no servidor.',
+    });
+    expect(fake.queries).toHaveLength(1);
+    expect(fake.queries[0]!.calls.close).toBe(1);
+
+    hang = false;
+    expect(await info()).toMatchObject({ hostname: 'srv', subscriptionType: 'Claude Ultra' });
+    expect(fake.queries).toHaveLength(2); // a sonda travada não ficou compartilhada
+    expect(fake.queries[1]!.calls.close).toBe(1);
+  }, 3000);
 
   it('caches for ten minutes', async () => {
     let t = 1000;
