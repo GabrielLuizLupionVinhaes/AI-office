@@ -286,7 +286,7 @@ Regras dos scripts (bash, `set -euo pipefail`; só escrevem em `~/.escritorio-ia
   1. **Recusa** arquitetura fora de `x86_64`/`aarch64` ou glibc < 2.28, imprimindo `ESCRITORIO_ERROR unsupported <motivo>` e saindo com código 3.
   2. **Node:** se o runtime não for `v24.22.3`, baixa `node-v24.22.3-linux-<x64|arm64>.tar.xz` e o `SHASUMS256.txt` da mesma pasta, confere com `sha256sum -c` e troca a pasta.
   3. **Pacote novo:** extrai o stdin para `service/app.new` e roda ali `npm ci --omit=dev --ignore-scripts` com o `PATH` do runtime.
-  4. **Para o serviço antigo** só se ele passar na mesma checagem de identidade do `status.sh`: `kill` no `pid` e espera até 10 s. Nunca mata outro processo. Se não conseguir ler o `pid` do `server.json`, não apaga o arquivo e sai com `ESCRITORIO_ERROR install_failed <motivo>`.
+  4. **Para o serviço antigo** só se ele passar na mesma checagem de identidade do `status.sh`: `kill` no `pid` e espera até 10 s. Nunca mata outro processo. Se não conseguir ler o `pid` do `server.json`, não apaga o arquivo e sai com `ESCRITORIO_ERROR install_failed <motivo>`. Se o serviço antigo não terminar nos 10 s, **não troca as pastas**: sai com `ESCRITORIO_ERROR install_failed o serviço anterior não parou` (trocar a pasta com ele vivo faria duas instâncias dividirem os mesmos dados).
   5. **Troca as pastas:** `app` → `app.old` (apaga a `app.old` anterior) e `app.new` → `app`.
   6. **Inicia** com o comando das Global Constraints.
   7. **Espera** até 15 s por um `server.json` com `pid` vivo e imprime `ESCRITORIO_STATUS` (mesmo formato do `status.sh`).
