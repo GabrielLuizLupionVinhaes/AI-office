@@ -83,7 +83,8 @@ function dry(cfg) {
   out.raw(`espera do passo 6: ${Math.round(cfg.awayWaitMs / 1000)} s`);
   out.raw(`portão do passo 7: ${cfg.step7Gate ?? 'nenhum (a referência no servidor é criada antes da execução)'}`);
   out.raw('senha: ESCRITORIO_SSH_PW, lida só na execução completa, digitada no diálogo e nunca impressa; Lembrar desmarcado');
-  for (const line of planLines()) out.raw(line);
+  if (cfg.only) out.raw(`passos escolhidos (--only): ${cfg.only.join(', ')}`);
+  for (const line of planLines(cfg.only)) out.raw(line);
   out.raw(`COMANDO antes da execução (no servidor): ${REMOTE.createReference}`);
   out.raw(`COMANDO depois do passo 7 (no servidor): ${REMOTE.findNewer}`);
   out.raw(`COMANDO limpeza (no servidor): ${REMOTE.cleanup}`);
@@ -208,6 +209,7 @@ async function fullRun(cfg) {
   try {
     for (let i = 0; i < SCENARIO.length; i++) {
       const n = i + 1;
+      if (cfg.only && !cfg.only.includes(n)) continue;
       ctx.step = n;
       try {
         await SCENARIO[i](ctx);
@@ -231,8 +233,13 @@ async function fullRun(cfg) {
     pumpLog(ctx);
     const removed = await removeTemp(paths.root);
     if (!removed) problems.push(`pasta temporária não apagada: ${paths.root}`);
-    results.push(problems.length === 0);
-    out.step(9, problems.length === 0, problems.join('; '));
+    // A limpeza sempre roda (fecha agentes e o app); com --only sem o 9, ela só não conta como passo.
+    if (!cfg.only || cfg.only.includes(9)) {
+      results.push(problems.length === 0);
+      out.step(9, problems.length === 0, problems.join('; '));
+    } else if (problems.length > 0) {
+      out.raw(`LIMPEZA (fora do --only) com problemas: ${problems.join('; ')}`);
+    }
   }
   const ok = results.filter(Boolean).length;
   out.raw(`RESUMO ${ok}/${results.length} passos OK`);

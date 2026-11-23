@@ -32,6 +32,13 @@ inválida).
 Ele acha a barra de servidores, abre o painel Salas e o modal Nova sala (escolhe o servidor, mas não clica em nada que
 conecte), confere o filtro do túnel contra os `ssh.exe` do PC e fecha o app pelo caminho normal.
 
+### Só alguns passos (`--only`)
+
+`node tools/acceptance/run.mjs --only 1,2,3,5,9` roda só esses passos, na ordem (também vale com `--dry`, que então
+mostra só o plano deles). A lista precisa estar em ordem crescente, sem repetição, de 1 a 9, e incluir o que cada passo
+exige: 2 pede o 1; 3, 4, 5, 6 e 8 pedem 1, 2 e 3; 7 pede 1 e 2. Uma lista inválida é recusada antes de abrir qualquer
+coisa. A limpeza do passo 9 sempre roda no fim (fecha agentes e o app); sem o 9 na lista ela só não conta como passo.
+
 ### Variáveis
 
 | Variável | Padrão | Uso |
@@ -50,7 +57,8 @@ conecte), confere o filtro do túnel contra os `ssh.exe` do PC e fecha o app pel
   `known_hosts`, o askpass e o perfil do Chromium ficam isolados dos dados reais.
 - `ESCRITORIO_HIDDEN_WINDOW=1` faz a janela nunca aparecer. Fora isso o app é o normal, conexão automática inclusa.
 - `ESCRITORIO_ACCEPTANCE_LOG=<temp>\acceptance.log` grava uma linha `NOTIFY <tipo> <texto>` por aviso mostrado (evento
-  `show` do Electron) e uma linha `AWAY <texto>` por resumo de ausência.
+  `show` do Electron), uma linha `AWAY <texto>` por resumo de ausência, `NOTIFY_FAILED <tipo> <erro>` quando o Windows
+  recusa o aviso (ex.: avisos desligados) e `FLASH <tipo>` quando a barra de tarefas pisca no lugar dele.
 - O ambiente do app não leva `ELECTRON_RUN_AS_NODE`, `ESCRITORIO_SSH_PW` nem `NODE_OPTIONS`.
 - O `hosts.json` começa marcando o servidor como "precisa de senha". Com isso o app nunca tenta entrar só com a chave no
   servidor compartilhado: o modal pede a senha direto. Se o modal não pedir a senha, o passo 1 para sem clicar em
@@ -84,7 +92,7 @@ A senha nunca aparece: toda linha passa por um filtro que a troca por `<senha>`.
    turno sem erro. Um pedido extra é negado.
 4. **Modelo e modo**: em A, escolhe Sonnet e Plano e confere que o cabeçalho mostra os dois depois da confirmação do
    serviço e continua mostrando 2 s depois.
-5. **Aviso**: envia a B com a gaveta fechada logo em seguida e espera `NOTIFY permission …`. Depois reabre B e clica
+5. **Aviso**: envia a B com a gaveta fechada logo em seguida e espera `NOTIFY permission …` sem `NOTIFY_FAILED permission` (ou `NOTIFY_FAILED permission` seguido de `FLASH permission`, quando o Windows está com os avisos desligados). Depois reabre B e clica
    Negar (repete o Negar se o agente tentar outra ferramenta). Nenhuma ferramenta que escreve pode ter terminado sem
    erro.
 6. **Ausência**: em A (Manual), envia a contagem até 300. Com o texto chegando, fecha o app por `app.quit()`, espera e

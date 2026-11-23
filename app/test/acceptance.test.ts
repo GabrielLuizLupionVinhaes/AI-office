@@ -47,10 +47,12 @@ describe('acceptance hooks', () => {
     expect(log).not.toBeNull();
     log!.notified('permission', 'pede permissão para Write');
     log!.notifyFailed('turn_end', 'toast\nrecusado');
+    log!.flashed('turn_end');
     log!.away('Enquanto você estava fora: 1 terminou.');
     expect(fs.readFileSync(file, 'utf-8')).toBe([
       'NOTIFY permission pede permissão para Write',
       'NOTIFY_FAILED turn_end toast recusado',
+      'FLASH turn_end',
       'AWAY Enquanto você estava fora: 1 terminou.',
       '',
     ].join('\n'));

@@ -82,6 +82,20 @@ export function findNotify(lines, kind, fromLine = 0) {
   return lines.slice(fromLine).find((line) => line.startsWith(`NOTIFY ${kind} `)) ?? null;
 }
 
+/**
+ * O aviso do passo 5 chegou ao usuário? Uma linha `NOTIFY <tipo>` sem `NOTIFY_FAILED <tipo>` depois de `fromLine`,
+ * ou `NOTIFY_FAILED <tipo>` mais `FLASH <tipo>` (a barra de tarefas piscou no lugar do aviso do Windows).
+ * Devolve a linha que prova, ou null.
+ */
+export function findNotified(lines, kind, fromLine = 0) {
+  const after = lines.slice(fromLine);
+  const failed = after.some((line) => line.startsWith(`NOTIFY_FAILED ${kind} `));
+  if (failed) {
+    return after.some((line) => line === `FLASH ${kind}`) ? `FLASH ${kind} (o aviso do Windows falhou)` : null;
+  }
+  return findNotify(after, kind);
+}
+
 /** A linha `AWAY …` com `terminou`/`terminaram`, depois de `fromLine`. */
 export function findAwayFinished(lines, fromLine = 0) {
   return lines.slice(fromLine).find((line) => line.startsWith('AWAY ') && /\bterminou\b|\bterminaram\b/.test(line)) ?? null;

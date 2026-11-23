@@ -5,7 +5,8 @@
  *   segue igual, inclusive a conexão automática (ao contrário do `--smoke`).
  * - `ESCRITORIO_ACCEPTANCE_LOG=<arquivo>` (caminho absoluto): uma linha por aviso do Windows mostrado
  *   (`NOTIFY <tipo> <texto sem o nome do agente>`, no evento `show` do Electron) e uma por resumo de ausência
- *   (`AWAY <texto>`). Nunca leva senha nem token: só textos que o próprio app já mostra.
+ *   (`AWAY <texto>`), mais `NOTIFY_FAILED <tipo> <erro>` quando o Windows recusa o aviso e `FLASH <tipo>` quando a barra
+ *   de tarefas pisca no lugar dele. Nunca leva senha nem token: só textos que o próprio app já mostra.
  */
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -35,6 +36,8 @@ export interface AcceptanceLog {
   notified(kind: NotificationKind, detail: string): void;
   /** O Windows recusou o aviso (evento `failed`). */
   notifyFailed(kind: NotificationKind, error: string): void;
+  /** A barra de tarefas piscou no lugar do aviso do Windows. */
+  flashed(kind: NotificationKind): void;
   /** O resumo de ausência foi mostrado. */
   away(text: string): void;
 }
@@ -56,6 +59,7 @@ export function createAcceptanceLog(
   return {
     notified: (kind, detail) => write(`NOTIFY ${kind} ${detail}`),
     notifyFailed: (kind, error) => write(`NOTIFY_FAILED ${kind} ${error}`),
+    flashed: (kind) => write(`FLASH ${kind}`),
     away: (text) => write(`AWAY ${text}`),
   };
 }

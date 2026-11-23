@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
-  answerText, countsTo, findAwayFinished, findNotify, isAsciiPath, logLines, longestCountFromOne, pickConversation,
+  answerText, countsTo, findAwayFinished, findNotify, findNotified, isAsciiPath, logLines, longestCountFromOne, pickConversation,
   redact, sizeLabel, turnAfter,
 } from '../lib/text.mjs';
 
@@ -131,5 +131,23 @@ describe('chat turns', () => {
     expect(turn).toHaveLength(4);
     expect(longestCountFromOne(answerText(turn))).toBe(300);
     expect(turnAfter(items, 'outra')).toBeNull();
+  });
+});
+
+describe('step 5 notice (toast or taskbar flash)', () => {
+  it('accepts a NOTIFY without a NOTIFY_FAILED of the same kind', () => {
+    expect(findNotified(['NOTIFY permission pede'], 'permission')).toBe('NOTIFY permission pede');
+    expect(findNotified([], 'permission')).toBeNull();
+  });
+
+  it('accepts NOTIFY_FAILED plus FLASH of the same kind, and nothing less', () => {
+    expect(findNotified(['NOTIFY_FAILED permission x'], 'permission')).toBeNull();
+    expect(findNotified(['NOTIFY_FAILED permission x', 'FLASH question'], 'permission')).toBeNull();
+    expect(findNotified(['NOTIFY_FAILED permission x', 'FLASH permission'], 'permission')).toBe('FLASH permission (o aviso do Windows falhou)');
+  });
+
+  it('a failed toast cancels a NOTIFY line of the same kind, and only reads after fromLine', () => {
+    expect(findNotified(['NOTIFY permission a', 'NOTIFY_FAILED permission x'], 'permission')).toBeNull();
+    expect(findNotified(['FLASH permission', 'NOTIFY_FAILED permission x'], 'permission', 1)).toBeNull();
   });
 });

@@ -20,8 +20,9 @@ import {
   allowFrameNavigation, allowWebPermission, isAllowedNavigation, officeResponseHeaders, originOf, routeNavigation,
   routeWindowOpen,
 } from './navigation.js';
-import { createNotifier, type NotificationKind, type NotificationText } from './notifications.js';
+import { createNotifier, deliverNotification, type NotificationKind, type NotificationText } from './notifications.js';
 import { resolveAppPaths } from './paths.js';
+import { startMenuShortcut } from './startMenu.js';
 import { windowSizeOptions } from './windowOptions.js';
 
 const WINDOW_TITLE = 'Escritório de IAs';
@@ -117,6 +118,7 @@ function createWindow(officeOrigin: string): BrowserWindow {
   });
   window.webContents.setWindowOpenHandler(({ url }) => routeWindowOpen(url, officeOrigin, openExternal));
   if (!SMOKE && !HIDDEN) window.once('ready-to-show', () => window.show());
+  window.on('focus', () => window.flashFrame(false));
   window.on('closed', () => {
     if (win === window) win = null;
   });
@@ -126,22 +128,52 @@ function createWindow(officeOrigin: string): BrowserWindow {
 function showNotification(
   note: NotificationText, onClick: () => void, info: { kind: NotificationKind; detail: string },
 ): void {
-  if (!Notification.isSupported()) return;
-  const notification = new Notification({ title: note.title, body: note.body });
-  if (acceptanceLog) {
-    notification.on('show', () => acceptanceLog.notified(info.kind, info.detail));
-    notification.on('failed', (_event, error) => acceptanceLog.notifyFailed(info.kind, error));
-  }
-  liveNotifications.add(notification);
-  if (liveNotifications.size > MAX_LIVE_NOTIFICATIONS) {
-    const oldest = liveNotifications.values().next().value;
-    if (oldest) liveNotifications.delete(oldest);
-  }
-  notification.on('click', () => {
-    liveNotifications.delete(notification);
-    onClick();
+  deliverNotification({
+    supported: Notification.isSupported(),
+    kind: info.kind,
+    flash: flashTaskbar,
+    toast: (onFailed) => {
+      const notification = new Notification({ title: note.title, body: note.body });
+      if (acceptanceLog) notification.on('show', () => acceptanceLog.notified(info.kind, info.detail));
+      notification.on('failed', (_event, error) => {
+        acceptanceLog?.notifyFailed(info.kind, error);
+        onFailed();
+      });
+      liveNotifications.add(notification);
+      if (liveNotifications.size > MAX_LIVE_NOTIFICATIONS) {
+        const oldest = liveNotifications.values().next().value;
+        if (oldest) liveNotifications.delete(oldest);
+      }
+      notification.on('click', () => {
+        liveNotifications.delete(notification);
+        onClick();
+      });
+      notification.show();
+    },
   });
-  notification.show();
+}
+
+/** O Windows não mostrou o aviso (avisos desligados): a barra de tarefas pisca até a janela ganhar o foco. */
+function flashTaskbar(kind: NotificationKind): void {
+  acceptanceLog?.flashed(kind);
+  if (win && !win.isDestroyed() && !win.isFocused()) win.flashFrame(true);
+}
+
+/** Cria o atalho do Menu Iniciar do app portátil, se não houver (nunca sobrescreve nem apaga). */
+function ensureStartMenuShortcut(): void {
+  const wanted = startMenuShortcut({
+    isPackaged: app.isPackaged, platform: process.platform, smoke: SMOKE, hidden: HIDDEN, env: process.env,
+    exists: (file) => fs.existsSync(file),
+  });
+  if (!wanted) return;
+  try {
+    const ok = shell.writeShortcutLink(wanted.path, 'create', {
+      target: wanted.target, appUserModelId: APP_USER_MODEL_ID, description: WINDOW_TITLE,
+    });
+    if (!ok) log('não foi possível criar o atalho no Menu Iniciar');
+  } catch (error) {
+    log('falha ao criar o atalho no Menu Iniciar', error);
+  }
 }
 
 /** Só a página do escritório, na janela do app, fala com o processo principal. */
@@ -350,6 +382,7 @@ function fail(error: unknown): void {
 
 async function start(): Promise<void> {
   app.setAppUserModelId(APP_USER_MODEL_ID);
+  ensureStartMenuShortcut();
   bootPromise = boot({
     env: process.env,
     homedir: os.homedir(),

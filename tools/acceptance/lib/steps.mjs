@@ -6,7 +6,7 @@ import * as fs from 'node:fs';
 import { launchApp, quitApp, windowsHidden } from './app.mjs';
 import { helperEnv, MESSAGES, REMOTE, ROOMS, TIMEOUTS } from './config.mjs';
 import {
-  answerText, findAwayFinished, findNotify, logLines, longestCountFromOne, pickConversation, sizeLabel, turnAfter,
+  answerText, findAwayFinished, findNotified, logLines, longestCountFromOne, pickConversation, sizeLabel, turnAfter,
   WRITING_TOOLS,
 } from './text.mjs';
 import { killAppTunnel } from './tunnel.mjs';
@@ -331,11 +331,9 @@ export async function step5(ctx) {
   ctx.out.info(5, 'mensagem enviada a B e gaveta fechada');
   const line = await waitUntil(() => {
     const lines = pumpLog(ctx);
-    const failed = lines.slice(from).find((l) => l.startsWith('NOTIFY_FAILED permission '));
-    if (failed) throw abort(`o Windows recusou o aviso: ${failed}`);
-    return findNotify(lines, 'permission', from);
-  }, { timeout: TIMEOUTS.notify, interval: 500, what: 'linha NOTIFY permission no registro' });
-  ctx.out.info(5, `aviso mostrado: ${line}`);
+    return findNotified(lines, 'permission', from);
+  }, { timeout: TIMEOUTS.notify, interval: 500, what: 'linha NOTIFY permission (ou NOTIFY_FAILED + FLASH) no registro' });
+  ctx.out.info(5, `aviso: ${line}`);
 
   await openChat(page, ctx.agents.B);
   try {

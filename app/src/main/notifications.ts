@@ -30,6 +30,23 @@ export function notificationBody(event: AgentEvent, agentName: string): string |
   return info === null ? null : `${agentName}: ${info.detail}`;
 }
 
+/**
+ * Entrega o aviso: tenta o do Windows (`toast`, que chama `onFailed` se o Windows o recusar, por exemplo com os avisos
+ * desligados) e, se não houver suporte ou ele falhar, pede para a barra de tarefas piscar (`flash`).
+ */
+export function deliverNotification(input: {
+  supported: boolean;
+  kind: NotificationKind;
+  toast: (onFailed: () => void) => void;
+  flash: (kind: NotificationKind) => void;
+}): void {
+  if (!input.supported) {
+    input.flash(input.kind);
+    return;
+  }
+  input.toast(() => input.flash(input.kind));
+}
+
 const sameKey = (a: AgentKey | null, b: AgentKey) => a !== null && a.hostAlias === b.hostAlias && a.agentId === b.agentId;
 
 /**

@@ -33,6 +33,18 @@ describe('configuration', () => {
     expect(readConfig({}, ['--senha=x']).errors[0]).toMatch(/desconhecido/);
   });
 
+  it('reads --only as an ordered list of steps and refuses invalid ones', () => {
+    expect(readConfig({}, []).only).toBeNull();
+    expect(readConfig({}, ['--only', '1,2,3,5,9']).only).toEqual([1, 2, 3, 5, 9]);
+    expect(readConfig({}, ['--only=1,2']).only).toEqual([1, 2]);
+    expect(readConfig({}, ['--dry', '--only', '1,9']).mode).toBe('dry');
+    for (const bad of ['', '0,1', '10', '1,x', '2,1', '1,1', '3', '1,3', '1,2,5', '4', '1,2,4']) {
+      const cfg = readConfig({}, ['--only', bad]);
+      expect(cfg.errors.length, bad).toBeGreaterThan(0);
+    }
+    expect(readConfig({}, ['--only']).errors).toHaveLength(1);
+  });
+
   it('has sane defaults and validates overrides', () => {
     const cfg = readConfig({ LOCALAPPDATA: 'C:\\L', ESCRITORIO_ACCEPT_TEMP: 'C:\\T' }, []);
     expect(cfg.errors).toEqual([]);

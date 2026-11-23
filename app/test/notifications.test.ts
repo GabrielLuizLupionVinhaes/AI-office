@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { EventEnvelope, PendingRequest } from '@escritorio-ia/protocol';
 import {
-  createNotifier, decideNotification, NOTIFICATION_TITLE, type NotificationText,
+  createNotifier, decideNotification, deliverNotification, NOTIFICATION_TITLE, type NotificationText,
 } from '../src/main/notifications.js';
 import type { AgentKey } from '../src/main/remoteBridge.js';
 
@@ -90,5 +90,29 @@ describe('notifications', () => {
     notify({ hostAlias: 'vps-a', agentId: 'gone' }, env(turnEnd(true)), 'Velho');
     shown[2]!.click();
     expect(calls).toEqual(['focus', 'open 12', 'focus']);
+  });
+});
+
+describe('deliverNotification (taskbar flash fallback)', () => {
+  it('tries the toast and does not flash when it works', () => {
+    const calls: string[] = [];
+    deliverNotification({ supported: true, kind: 'permission', toast: () => calls.push('toast'), flash: (k) => calls.push(`flash ${k}`) });
+    expect(calls).toEqual(['toast']);
+  });
+
+  it('flashes when the toast reports failure', () => {
+    const calls: string[] = [];
+    deliverNotification({
+      supported: true, kind: 'turn_end',
+      toast: (onFailed) => { calls.push('toast'); onFailed(); },
+      flash: (k) => calls.push(`flash ${k}`),
+    });
+    expect(calls).toEqual(['toast', 'flash turn_end']);
+  });
+
+  it('flashes at once, without a toast, when notifications are not supported', () => {
+    const calls: string[] = [];
+    deliverNotification({ supported: false, kind: 'plan', toast: () => calls.push('toast'), flash: (k) => calls.push(`flash ${k}`) });
+    expect(calls).toEqual(['flash plan']);
   });
 });

@@ -54,6 +54,27 @@ export const REMOTE = {
 
 const MODES = { '--dry': 'dry', '--attach-check': 'attach-check' };
 
+/** O que `--only` exige já ter rodado antes (o passo 9, a limpeza, não depende de nada). */
+export const STEP_NEEDS = { 1: [], 2: [1], 3: [1, 2], 4: [1, 2, 3], 5: [1, 2, 3], 6: [1, 2, 3], 7: [1, 2], 8: [1, 2, 3], 9: [] };
+
+/** `--only 1,2,3`: lista de passos em ordem crescente, sem repetição e com o que cada um exige; ou o motivo da recusa. */
+export function parseOnly(text) {
+  const parts = String(text).split(',');
+  const steps = [];
+  for (const part of parts) {
+    if (!/^[1-9]$/.test(part.trim())) return { error: `--only: passo inválido "${part}" (use números de 1 a 9 separados por vírgula)` };
+    steps.push(Number(part.trim()));
+  }
+  for (let i = 1; i < steps.length; i++) {
+    if (steps[i] <= steps[i - 1]) return { error: '--only: os passos devem estar em ordem crescente e sem repetição' };
+  }
+  for (const n of steps) {
+    const missing = STEP_NEEDS[n].filter((d) => !steps.includes(d));
+    if (missing.length > 0) return { error: `--only: o passo ${n} precisa dos passos ${missing.join(', ')}` };
+  }
+  return { steps };
+}
+
 /**
  * @param {NodeJS.ProcessEnv} env
  * @param {string[]} argv os argumentos depois do script
@@ -61,8 +82,19 @@ const MODES = { '--dry': 'dry', '--attach-check': 'attach-check' };
 export function readConfig(env, argv) {
   const errors = [];
   let mode = 'run';
-  for (const arg of argv) {
-    if (arg in MODES && mode === 'run') mode = MODES[arg];
+  let only = null;
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === '--only' || arg.startsWith('--only=')) {
+      const value = arg === '--only' ? argv[++i] : arg.slice('--only='.length);
+      if (only !== null) errors.push('--only repetido');
+      else if (value === undefined) errors.push('--only precisa de uma lista (ex.: --only 1,2,3,5,9)');
+      else {
+        const parsed = parseOnly(value);
+        if (parsed.error) errors.push(parsed.error);
+        else only = parsed.steps;
+      }
+    } else if (arg in MODES && mode === 'run') mode = MODES[arg];
     else errors.push(`argumento desconhecido: ${arg}`);
   }
 
@@ -88,7 +120,7 @@ export function readConfig(env, argv) {
   const step7Gate = env.ESCRITORIO_ACCEPT_STEP7_GATE || null;
   if (step7Gate !== null && !path.isAbsolute(step7Gate)) errors.push('ESCRITORIO_ACCEPT_STEP7_GATE deve ser um caminho absoluto');
 
-  return { mode, errors, exe, hostAlias, tempParent, knownHostsSource, awayWaitMs, step7Gate, rooms: ROOMS };
+  return { mode, only, errors, exe, hostAlias, tempParent, knownHostsSource, awayWaitMs, step7Gate, rooms: ROOMS };
 }
 
 /** As pastas e arquivos da execução, dentro da pasta temporária (`root`). */

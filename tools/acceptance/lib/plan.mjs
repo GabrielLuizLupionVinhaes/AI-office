@@ -49,7 +49,7 @@ export const PLAN = [
       'depois reabre o chat de B e clica Negar (repete o Negar se o agente tentar outra ferramenta)',
     ],
     asserts: [
-      'uma linha "NOTIFY permission …" no registro (evento show do Electron) depois do envio',
+      'uma linha "NOTIFY permission …" no registro (evento show do Electron) sem "NOTIFY_FAILED permission", ou "NOTIFY_FAILED permission" mais "FLASH permission" (a barra de tarefas piscou no lugar do aviso do Windows), depois do envio',
       'o pedido fica "Negado", o turno termina e nenhuma ferramenta que escreve terminou sem erro',
     ],
   },
@@ -106,9 +106,10 @@ export const PLAN = [
 ];
 
 /** As linhas do --dry. */
-export function planLines() {
+export function planLines(only = null) {
   const lines = [];
   for (const p of PLAN) {
+    if (only && !only.includes(p.step)) continue;
     lines.push(`PASSO ${p.step} ${p.title}`);
     for (const a of p.actions) lines.push(`  faz: ${a}`);
     for (const a of p.asserts) lines.push(`  confere: ${a}`);
