@@ -102,6 +102,40 @@ describe('AgentManager', () => {
     expect(fake.queries[0]!.options.resume).toBe('sess-1');
   });
 
+  it('restore cancels the requests a crash left open, before the restart notice', async () => {
+    const { dataDir, make } = setup();
+    const log = new EventLog('a1', path.join(dataDir, 'agents', 'a1'));
+    log.load();
+    const request = (requestId: string) => ({
+      requestId, kind: 'permission' as const, toolName: 'Bash', toolUseId: null, displayName: null, description: null,
+      input: { command: 'ls' }, canPersist: false,
+    });
+    log.append({ type: 'state', state: 'working' });
+    log.append({ type: 'request', request: request('r1') });
+    log.append({ type: 'request_resolved', requestId: 'r1', outcome: 'allowed' });
+    log.append({ type: 'request', request: request('r2') });
+    log.append({ type: 'state', state: 'waiting' }); // o processo caiu aqui, com o r2 sem resposta
+    new AgentStore(path.join(dataDir, 'agents.json')).save([{
+      agentId: 'a1', name: 'A1', cwd: CWD, sessionId: 'sess-1', model: 'haiku', permissionMode: 'default',
+      createdAt: '2026-11-22T12:00:00.000Z', lastActivityAt: '2026-11-22T12:00:00.000Z', resumeFrom: null, closed: false,
+    }]);
+    const manager = make();
+    cleanups.unshift(() => manager.shutdown());
+    manager.restore();
+
+    const events = manager.since('a1', 0).map((e) => e.event);
+    expect(events.filter((e) => e.type === 'request_resolved')).toEqual([
+      { type: 'request_resolved', requestId: 'r1', outcome: 'allowed' },
+      { type: 'request_resolved', requestId: 'r2', outcome: 'cancelled' },
+    ]);
+    expect(events.slice(-3)).toEqual([
+      { type: 'request_resolved', requestId: 'r2', outcome: 'cancelled' },
+      { type: 'notice', level: 'warn', code: 'service_restarted', message: RESTARTED },
+      { type: 'state', state: 'sleeping' },
+    ]);
+    expect(manager.get('a1').summary).toMatchObject({ state: 'sleeping', pending: [] });
+  });
+
   it('shutdown with work in progress leaves the restart notice and the next start resumes the session', async () => {
     const { fake, manager, make } = setup();
     fake.onTurn(async (turn) => {

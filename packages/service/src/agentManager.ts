@@ -50,6 +50,8 @@ export class AgentManager {
     for (const record of this.store.load()) {
       const log = this.makeLog(record.agentId);
       log.load();
+      // Pedidos sem resposta morreram com o processo anterior: o log os fecha, como o cancelAll faria.
+      for (const requestId of this.openRequests(log)) log.append({ type: 'request_resolved', requestId, outcome: 'cancelled' });
       const last = this.lastState(log);
       if (!record.closed && (last === 'working' || last === 'waiting')) {
         log.append(RESTART_NOTICE);
@@ -154,6 +156,16 @@ export class AgentManager {
     });
     this.agents.set(record.agentId, { agent, log });
     return agent;
+  }
+
+  /** Os pedidos do log ainda sem `request_resolved`, na ordem em que foram feitos. */
+  private openRequests(log: EventLog): string[] {
+    const open = new Set<string>();
+    for (const { event } of log.since(0)) {
+      if (event.type === 'request') open.add(event.request.requestId);
+      else if (event.type === 'request_resolved') open.delete(event.requestId);
+    }
+    return [...open];
   }
 
   private lastState(log: EventLog): string | null {
